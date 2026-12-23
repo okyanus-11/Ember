@@ -1,3 +1,4 @@
+#include "ember/graph/graph.hpp"
 #include "ember/ops/activation.hpp"
 #include "ember/ops/elementwise.hpp"
 #include "ember/ops/matmul.hpp"
@@ -340,10 +341,90 @@ void rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values() {
     expect_throws<std::domain_error>([&] { (void)ember::ops::rms_norm(non_finite, 1.0e-5F); });
 }
 
+
+void graph_composes_elementwise_and_softmax_operators() {
+    ember::graph::Graph graph;
+    const auto input = graph.input("tokens", ember::Shape{3});
+    const auto bias = graph.constant(ember::Tensor(ember::Shape{3}, std::vector<float>{2.0F, 1.0F, 1.0F}));
+    const auto shifted = graph.add(input, bias);
+    const auto activated = graph.relu(shifted);
+    const auto probabilities = graph.softmax(activated);
+    const auto total = graph.reduce_sum(probabilities);
+    graph.set_outputs({probabilities, total});
+
+    const ember::graph::InputMap feeds{{"tokens", ember::Tensor(ember::Shape{3}, std::vector<float>{1.0F, 2.0F, 3.0F})}};
+    const auto outputs = ember::graph::Executor{}.run(graph, feeds);
+    CHECK(outputs.size() == 2);
+    CHECK(outputs[0].shape() == ember::Shape({3}));
+    check_near(ember::ops::reduce_sum(outputs[0]), 1.0F);
+    CHECK(outputs[1].rank() == 0);
+    check_near(outputs[1].at(0), 1.0F);
+}
+
+void graph_executes_matrix_multiplication() {
+    ember::graph::Graph graph;
+    const auto left = graph.input("left", ember::Shape{2, 3});
+    const auto right = graph.constant(ember::Tensor(
+        ember::Shape{3, 2}, std::vector<float>{7, 8, 9, 10, 11, 12}));
+    const auto product = graph.matmul(left, right);
+    graph.set_outputs({product});
+    const ember::graph::InputMap feeds{{"left", ember::Tensor(
+        ember::Shape{2, 3}, std::vector<float>{1, 2, 3, 4, 5, 6})}};
+    const auto outputs = ember::graph::Executor{}.run(graph, feeds);
+    CHECK(outputs.size() == 1);
+    CHECK(outputs[0].shape() == ember::Shape({2, 2}));
+    check_near(outputs[0].at(0), 58.0F);
+    check_near(outputs[0].at(1), 64.0F);
+    check_near(outputs[0].at(2), 139.0F);
+    check_near(outputs[0].at(3), 154.0F);
+}
+
+void graph_executes_weighted_rms_norm() {
+    ember::graph::Graph graph;
+    const auto input = graph.input("hidden", ember::Shape{2});
+    const auto weights = graph.constant(ember::Tensor(ember::Shape{2}, std::vector<float>{2.0F, 0.5F}));
+    const auto normalized = graph.rms_norm(input, weights, 1.0e-5F);
+    graph.set_outputs({normalized});
+    const ember::graph::InputMap feeds{{"hidden", ember::Tensor(ember::Shape{2}, std::vector<float>{3.0F, 4.0F})}};
+    const auto outputs = ember::graph::Executor{}.run(graph, feeds);
+    CHECK(outputs.size() == 1);
+    check_near(outputs[0].at(0), 1.6970562F);
+    check_near(outputs[0].at(1), 0.5656854F);
+}
+
+void graph_rejects_missing_wrong_and_unexpected_inputs() {
+    ember::graph::Graph graph;
+    const auto input = graph.input("values", ember::Shape{2});
+    graph.set_outputs({input});
+    const ember::graph::Executor executor;
+    expect_throws<std::invalid_argument>([&] { (void)executor.run(graph, {}); });
+    const ember::graph::InputMap wrong_shape{{"values", ember::Tensor(ember::Shape{1}, std::vector<float>{1.0F})}};
+    expect_throws<std::invalid_argument>([&] { (void)executor.run(graph, wrong_shape); });
+    const ember::graph::InputMap extra{{"values", ember::Tensor(ember::Shape{2})}, {"unused", ember::Tensor(ember::Shape{1})}};
+    expect_throws<std::invalid_argument>([&] { (void)executor.run(graph, extra); });
+}
+
+void graph_builder_rejects_invalid_references_and_duplicate_names() {
+    ember::graph::Graph graph;
+    expect_throws<std::out_of_range>([&] { (void)graph.relu(0); });
+    (void)graph.input("x", ember::Shape{1});
+    expect_throws<std::invalid_argument>([&] { (void)graph.input("x", ember::Shape{1}); });
+    expect_throws<std::invalid_argument>([&] { (void)graph.input("", ember::Shape{1}); });
+    expect_throws<std::out_of_range>([&] { graph.set_outputs({9}); });
+}
+
+void graph_requires_at_least_one_output() {
+    ember::graph::Graph graph;
+    (void)graph.input("x", ember::Shape{1});
+    expect_throws<std::invalid_argument>([&] { graph.set_outputs({}); });
+    const ember::graph::InputMap feeds{{"x", ember::Tensor(ember::Shape{1})}};
+    expect_throws<std::logic_error>([&] { (void)ember::graph::Executor{}.run(graph, feeds); });
+}
+
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 29> tests{{
+    const std::array<TestCase, 35> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -373,6 +454,12 @@ int main() {
         {"RMSNorm applies learned weights", rms_norm_applies_learned_weights},
         {"RMSNorm handles empty vector", rms_norm_handles_empty_vectors},
         {"RMSNorm rejects invalid inputs", rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values},
+        {"graph composes elementwise and softmax operators", graph_composes_elementwise_and_softmax_operators},
+        {"graph executes matrix multiplication", graph_executes_matrix_multiplication},
+        {"graph executes weighted RMSNorm", graph_executes_weighted_rms_norm},
+        {"graph validates feeds", graph_rejects_missing_wrong_and_unexpected_inputs},
+        {"graph builder validates node references", graph_builder_rejects_invalid_references_and_duplicate_inputs},
+        {"graph requires outputs", graph_requires_at_least_one_output},
     }};
 
     std::size_t failures = 0;
