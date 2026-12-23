@@ -6,7 +6,7 @@
 > **Owner:** `okyanus-11`  
 > **Default branch:** `main`  
 > **Project name:** Ember  
-> **Status at handoff creation:** Repository exists and is empty. No implementation has started.
+> **Status at handoff update (2026-12-23):** The repository has a C++20 F32 CPU tensor engine, initial operators, an eager computation graph executor, a bounds-checked little-endian GGUF v3 metadata/descriptor reader, and F32 tensor decoding. Tokenization, transformer execution, and end-to-end inference remain future work.
 
 ---
 
@@ -725,4 +725,4 @@ Read `HANDOFF.md` completely, inspect the current repository and Git state, and 
 
 Do not stop at planning. Select the next smallest meaningful task, implement it in the repository, add tests, run the tests, fix failures, and commit coherent working changes. Keep the project status and handoff current. If a task is too large, break it down and complete the first useful increment. Be honest about blockers and never claim untested work is complete.
 
-**Immediate next task:** add tested scalar F32 activation and normalization operators needed for a transformer reference path: ReLU, SiLU, GELU, and one-dimensional RMSNorm with a validated positive epsilon. Document formulas and add numerical tests for positive/negative inputs, extreme values, shape errors, and normalization properties. Do not introduce third-party tensor or inference libraries. After these operators pass, design the computation graph's node/value model and executor around Ember's existing tensor/operator interfaces.
+**Immediate next task:** implement Ember-owned tokenizer support using GGUF tokenizer metadata. Add a validated loader for tokenizer model name, vocabulary tokens, token types, merges, and special-token IDs. Select the first tokenizer algorithm from the actual target model metadata, document that choice in an ADR, and implement tested encode/decode behavior including whitespace, byte fallback where required, special tokens, unknown tokens, malformed vocabularies, and round trips. Do not use a third-party tokenizer runtime. After tokenizer tests pass, select and document the first decoder-only architecture and build its embedding, attention, and MLP execution path using Ember's own graph and operators.
