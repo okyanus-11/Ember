@@ -213,6 +213,30 @@ std::span<const std::byte> GgufFile::tensor_data(
     return source.subspan(start, size);
 }
 
+Tensor GgufFile::load_f32_tensor(
+    std::span<const std::byte> source, std::string_view name) const {
+    const auto& info = tensor(name);
+    if (info.type != 0) {
+        throw GgufError("only GGUF F32 tensors can be decoded into Ember::Tensor currently");
+    }
+    const auto payload = tensor_data(source, name);
+    if (payload.size() % sizeof(float) != 0) {
+        throw GgufError("GGUF F32 payload byte count is not divisible by four");
+    }
+
+    std::vector<float> values;
+    values.reserve(payload.size() / sizeof(float));
+    for (std::size_t offset = 0; offset < payload.size(); offset += sizeof(float)) {
+        std::uint32_t bits = 0;
+        for (unsigned int byte = 0; byte < 4; ++byte) {
+            bits |= static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(payload[offset + byte]))
+                << (byte * 8U);
+        }
+        values.push_back(std::bit_cast<float>(bits));
+    }
+    return Tensor(info.dimensions, std::move(values));
+}
+
 GgufFile GgufParser::parse(std::span<const std::byte> bytes) {
     Cursor cursor(bytes);
     constexpr std::array<std::uint8_t, 4> magic{'G', 'G', 'U', 'F'};

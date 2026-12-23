@@ -539,6 +539,12 @@ void gguf_parser_reads_header_metadata_arrays_and_f32_tensor() {
     CHECK(payload.size() == 16);
     CHECK(std::to_integer<std::uint8_t>(payload[2]) == 128);
     CHECK(std::to_integer<std::uint8_t>(payload[3]) == 63);
+    const auto decoded = file.load_f32_tensor(bytes, "weight");
+    CHECK(decoded.shape() == ember::Shape({2, 2}));
+    CHECK(decoded.at(0) == 1.0F);
+    CHECK(decoded.at(1) == 2.0F);
+    CHECK(decoded.at(2) == 3.0F);
+    CHECK(decoded.at(3) == 4.0F);
 }
 
 void gguf_parser_uses_default_alignment_when_missing() {
@@ -651,6 +657,16 @@ void gguf_parser_distinguishes_quantized_descriptors_from_payload_support() {
     });
 }
 
+void gguf_parser_rejects_non_f32_tensor_decoding() {
+    GgufFixtureOptions options;
+    options.tensor_type = 1; // F16 is described but not decoded into Tensor yet.
+    const auto bytes = make_gguf_fixture(options);
+    const auto file = ember::formats::GgufParser::parse(bytes);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)file.load_f32_tensor(bytes, "weight");
+    });
+}
+
 void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
     GgufFixtureOptions options;
     options.include_tensor = false;
@@ -664,7 +680,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 43> tests{{
+    const std::array<TestCase, 44> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -708,6 +724,7 @@ int main() {
         {"GGUF parser validates tensor bounds", gguf_parser_checks_tensor_offsets_and_payload_bounds},
         {"GGUF parser distinguishes quantized descriptors", gguf_parser_distinguishes_quantized_descriptors_from_payload_support},
         {"GGUF parser accepts metadata-only files", gguf_parser_accepts_metadata_only_files_without_tensor_blob},
+        {"GGUF parser decodes F32 and rejects other dtypes", gguf_parser_rejects_non_f32_tensor_decoding},
     }};
 
     std::size_t failures = 0;
