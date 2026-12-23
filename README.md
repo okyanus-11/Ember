@@ -1,24 +1,15 @@
 # Ember
 
-Ember is an open-source, local-first AI runtime being built around an
-**independently implemented inference engine**. It is not an Ollama frontend,
-a llama.cpp wrapper, or a rebranded third-party runtime.
+Ember is an open-source, local-first AI runtime built around an **independently implemented inference engine**. It is not an Ollama frontend, a llama.cpp wrapper, or a rebranded third-party runtime.
 
-> **Early development:** the repository currently contains a C++20 build and
-> test foundation, an owning F32 CPU tensor, elementwise addition, and a
-> scalar 2D matrix multiplication operator, scalar 2D matrix multiplication, whole-tensor sum reduction, and stable 1D softmax. Model loading and text generation
-> are not implemented yet.
+> **Early development:** Ember currently has a C++20 CPU engine foundation, F32 tensor operations, an eager computation graph executor, a GGUF v3 metadata/descriptor reader, and F32 tensor decoding. It cannot run a complete language model yet.
 
 ## Engineering constraints
 
-- Inference math, tensor storage, graph execution, model loading, and CPU/GPU
-  kernels are implemented by Ember.
-- No llama.cpp, ggml, Ollama runtime, PyTorch, TensorFlow, ONNX Runtime, MLX,
-  Triton, NumPy, or equivalent third-party inference/tensor runtime is used in
-  the production inference path.
-- Development starts with a portable scalar F32 CPU reference implementation.
-  Custom GPU kernels come only after CPU correctness is established.
-- GGUF will be parsed by Ember's own bounds-checked implementation.
+- Tensor storage, mathematical operators, graph execution, format parsing, model execution, sampling, and CPU/GPU compute are implemented by Ember.
+- No llama.cpp, ggml, Ollama runtime, PyTorch, TensorFlow, ONNX Runtime, MLX, Triton, NumPy, or equivalent third-party inference/tensor runtime is used in the production inference path.
+- Development starts with a portable scalar F32 CPU reference implementation. Custom GPU kernels come only after CPU correctness is established.
+- GGUF and future model formats are parsed by Ember's own bounds-checked code.
 
 ## Requirements
 
@@ -35,20 +26,33 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ~~~
 
-For a debug build, replace Release with Debug. Set
--DBUILD_TESTING=OFF to omit the test executable.
+For a debug build, replace Release with Debug. Set `-DBUILD_TESTING=OFF` to omit the test executable.
 
-## Current engine slice
+## Current engine
 
-- **ember::Tensor:** owning, contiguous, row-major F32 storage.
-- Checked shape element-count calculation and exact data-size validation.
-- Rank-zero scalar and zero-extent empty tensor semantics.
-- Bounds-checked indexed access and std::span value access.
-- **ember::ops::add:** same-shape elementwise addition without broadcasting.
-- **ember::ops::matmul:** scalar 2D matrix multiplication,
-  [M,K] × [K,N] → [M,N], with rank and inner-dimension validation.
-- **ember::ops::reduce_sum:** whole-tensor sum using a wider accumulation type; empty input returns zero.
-- **ember::ops::softmax:** numerically stable 1D softmax with documented empty/non-finite behavior.
+- **`ember::Tensor`:** owning, contiguous, row-major F32 storage with checked shapes, scalar/empty tensor semantics, bounds-checked indexing, and `std::span` access.
+- **Elementwise addition:** same-shape F32 addition; broadcasting is not yet implemented.
+- **Matrix multiplication:** scalar 2D F32 `[M,K] × [K,N] → [M,N]`.
+- **Reduction and softmax:** whole-tensor sum and numerically stable 1D softmax with explicit edge-case behavior.
+- **Activations:** ReLU, SiLU, and exact GELU.
+- **Normalization:** 1D RMSNorm, with optional learned scale weights.
+- **Computation graph:** topologically ordered nodes for inputs, constants, existing tensor operators, and multiple outputs, executed through Ember's CPU kernels.
+- **GGUF v3 parser:** little-endian header, typed metadata and arrays, tensor descriptors, alignment, and bounds validation.
+- **F32 weight loading:** validated F32 payloads decode into Ember-owned tensors while preserving shape.
 
-See docs/PROJECT_STATUS.md for the live checkpoint and docs/decisions/ for
-accepted architecture decisions.
+## GGUF support boundary
+
+The current reader supports **little-endian GGUF version 3**. It parses metadata and tensor descriptors, validates tensor data ranges, and exposes raw payload spans for tensor types whose fixed-width size is known by the parser. Only F32 payloads currently decode into `ember::Tensor`.
+
+Quantized descriptors can be retained, but quantized block sizes, dequantization, F16/BF16 conversion, and complete model loading are not implemented yet. Do not treat GGUF metadata parsing as full GGUF model support.
+
+## Not implemented yet
+
+- SentencePiece/Unigram and byte-level BPE tokenizers
+- A tested transformer architecture and end-to-end text generation
+- KV cache, sampler, model runtime/session lifecycle
+- Quantized tensor decoding and optimized CPU kernels
+- CUDA/Vulkan/Metal compute backends
+- Model downloader/registry, CLI, API, SDKs, and GUI
+
+See [PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for the implementation checkpoint and [HANDOFF.md](HANDOFF.md) for the development constraints and next task.

@@ -3,82 +3,90 @@
 **Last updated:** 2026-12-23  
 **Repository:** https://github.com/okyanus-11/Ember  
 **Primary branch:** **main**  
-**Current state:** C++20 foundation, F32 tensor storage, elementwise addition, scalar 2D matrix multiplication, whole-tensor sum reduction, and stable 1D softmax are implemented. No model inference is implemented yet.
+**Current state:** The C++20 CPU foundation, initial operator set, eager graph executor, GGUF v3 metadata/descriptor parser, and F32 tensor decoding are implemented. End-to-end model inference is not implemented.
 
 ## Current checkpoint
 
-- [x] Repository and project identity established
 - [x] Independent Ember-owned inference engine requirement documented
-- [x] C++20 core language decision accepted in ADR 0001
-- [x] CMake 3.20+ build foundation
-- [x] CTest-based test harness with no third-party test/runtime dependency
-- [x] GCC and Clang GitHub Actions CI workflow
-- [x] SHA-256-aware CI checkout for this repository's Git object format
-- [x] Owning contiguous row-major F32 tensor
-- [x] Checked shape element-count calculation and explicit data-size validation
-- [x] Rank-zero scalar and zero-extent empty tensor semantics
-- [x] Bounds-checked indexed access and span-based value access
-- [x] F32 same-shape elementwise addition
-- [x] Scalar 2D F32 matrix multiplication with rank and dimension validation
-- [x] Whole-tensor F32 sum reduction with double-precision accumulation
-- [x] Numerically stable 1D softmax
-- [x] Edge-case tests for empty tensors, large logits, NaN, and infinities
-- [ ] Axis-aware reductions and softmax
-- [ ] Normalization and activation operators
-- [ ] Computation graph and executor
-- [ ] GGUF parser
-- [ ] Tokenizer
-- [ ] First transformer architecture
-- [ ] End-to-end CPU inference
-- [ ] CLI and API
+- [x] C++20 core language and tensor storage decisions recorded as ADRs
+- [x] CMake build and CTest foundation
+- [x] GCC/Clang GitHub Actions CI with SHA-256-aware checkout
+- [x] Owning contiguous row-major F32 tensor with checked shape sizing
+- [x] Scalar/empty tensor semantics and checked indexed access
+- [x] Same-shape elementwise addition
+- [x] Scalar 2D F32 matrix multiplication
+- [x] Whole-tensor sum reduction
+- [x] Numerically stable one-dimensional softmax
+- [x] ReLU, SiLU, and exact GELU
+- [x] One-dimensional RMSNorm with optional learned scale vector
+- [x] Topologically ordered computation graph and CPU executor
+- [x] GGUF v3 little-endian header and metadata parser
+- [x] GGUF metadata arrays and tensor descriptors
+- [x] Tensor descriptor alignment, dimension, and payload-bound validation
+- [x] F32 GGUF payload decoding into Ember-owned `Tensor` storage
+- [ ] Tokenizer metadata loader and tokenizer implementation
+- [ ] First tested transformer architecture
+- [ ] KV cache and sampler
+- [ ] End-to-end CPU text generation from a real GGUF model
+- [ ] Model registry/downloader and CLI
+- [ ] API and SDKs
+- [ ] GPU backend
 - [ ] MVP acceptance criteria satisfied
 
-## Latest implementation commit
+## Latest implementation commits
 
-`441f3ea3247fec110aa9481ff841f10e49d7095f87b1d3922edb7819d261bf9e` — `feat(engine): add F32 reduction and stable softmax`
+**GGUF parser:**  
+`f60d400deeb201b690cd8cc5d850777d295820e34b91772f2b0b30e16b375dd0` — `feat(formats): add bounds-checked GGUF v3 parser`
 
-This commit adds `ember::ops::reduce_sum` and `ember::ops::softmax`, CMake integration, and eight new test cases.
+**F32 GGUF tensor decoding:**  
+`9d50ad59dd00af8b434e2def66ddfb302b786460ff5cfb2a8f0f2e554ef8e83c` — `feat(formats): decode GGUF F32 tensors into engine storage`
 
-## Implemented engine slice
+Earlier implementation history includes the C++20 tensor foundation, scalar matmul/reduction/softmax, activations/RMSNorm, graph execution, and SHA-256-aware CI checkout.
 
-### Tensor storage
+## Implemented engine details
 
-- `ember::Tensor` owns contiguous `float` values in row-major order.
-- Shape extents use `std::size_t`; non-empty shape products are checked for overflow before allocation.
-- A rank-zero shape is a one-element scalar.
-- Any shape containing a zero extent is an empty tensor, including shapes whose other extents would overflow if multiplied without the zero.
-- Construction from explicit values requires an exact element-count match.
-- `at()` checks bounds. `values()` exposes mutable or const `std::span` views without transferring ownership.
+### Tensor and operators
 
-### Implemented operators
+- `ember::Tensor` owns contiguous row-major `float` values.
+- Non-empty shape products are checked for overflow. A rank-zero shape is a scalar; a zero-extent shape is empty.
+- `ember::ops::add` requires identical shapes.
+- `ember::ops::matmul` computes rank-2 `[M,K] × [K,N] → [M,N]` with a scalar CPU kernel.
+- `ember::ops::reduce_sum` accumulates in double and returns F32; empty input returns zero.
+- `ember::ops::softmax` is stable for 1D inputs and explicitly handles empty vectors, NaN, and infinities.
+- `relu`, `silu`, and `gelu` apply elementwise.
+- `rms_norm` operates on 1D vectors, supports optional learned scale weights, and validates epsilon/input values.
 
-- `ember::ops::add(left, right)`: same-shape F32 elementwise addition. Broadcasting is not implemented.
-- `ember::ops::matmul(left, right)`: scalar 2D F32 multiplication `[M,K] × [K,N] → [M,N]`; rank and inner dimensions are validated.
-- `ember::ops::reduce_sum(input)`: sum of all tensor elements, accumulated in double and returned as F32. Empty input returns the additive identity, zero.
-- `ember::ops::softmax(input)`: stable one-dimensional softmax using max subtraction and a double-precision denominator.
+### Computation graph
 
-### Softmax edge-case policy
+- Nodes are added in topological order and may reference only earlier nodes.
+- The executor supports named inputs, owned constants, multiple outputs, elementwise addition, matmul, sum, softmax, activations, and RMSNorm.
+- Feed names and shapes are validated.
+- The graph is an initial eager executor, not an optimizing compiler: memory planning, node fusion, automatic scheduling, batching, and graph serialization are not implemented.
 
-- Rank must be exactly one; otherwise `std::invalid_argument` is thrown.
-- Empty vectors return empty vectors.
-- NaN values and vectors containing only negative infinity throw `std::domain_error`.
-- If positive infinity occurs, probability is distributed uniformly among positive-infinity entries; all other entries receive zero.
-- Negative infinity receives zero probability when another finite or positive-infinity maximum exists.
+### GGUF reader and F32 decoding
 
-## Decisions already established
+- Supports little-endian **GGUF v3** only.
+- Parses scalar metadata and homogeneous metadata arrays, plus tensor names, dimensions, raw tensor type IDs, offsets, and alignment.
+- Applies safety limits to entry counts, strings, arrays, and alignment.
+- Checks malformed/truncated metadata, invalid dimensions, duplicate names/keys, misaligned offsets, and fixed-width payload bounds.
+- Recognizes fixed-width types whose payload size is currently encoded in the parser; other type IDs are retained as descriptors without guessing their byte size.
+- `GgufFile::tensor_data` exposes a raw view when byte size is known.
+- `GgufFile::load_f32_tensor` decodes F32 only, using explicit little-endian byte assembly and `std::bit_cast`, into a new Ember-owned `Tensor`.
+- F16, BF16, quantized block sizing/dequantization, sharded files, and complete model loading remain unsupported.
 
-- Ember implements its own tensors, operators, graph execution, model loading, CPU kernels, and future GPU kernels.
+## Engineering decisions and constraints
+
+- Ember must implement its own tensors, operators, graph execution, model loading, tokenization, sampling, CPU kernels, and future GPU kernels.
 - No llama.cpp, ggml, Ollama runtime, PyTorch, TensorFlow, ONNX Runtime, MLX, Triton, NumPy, or equivalent third-party inference/tensor runtime may be used in the production inference path.
 - C++20 and CMake are accepted for the native core; see [ADR 0001](decisions/0001-core-language.md).
 - The initial tensor is contiguous row-major F32 with an owning `std::vector<float>`; see [ADR 0002](decisions/0002-tensor-storage.md).
-- The first backend is a portable scalar CPU reference implementation.
-- GGUF parsing must be implemented by Ember itself.
-- CUDA is deferred until CPU correctness is established.
-- All features in Section 6 of HANDOFF.md remain long-term goals, not MVP requirements.
+- The scalar CPU backend remains the correctness reference.
+- GitHub Actions must initialize a SHA-256 Git worktree before fetching this repository. The default SHA-1 checkout is incompatible with the repository's object format.
+- CUDA remains deferred until CPU correctness and a stable backend boundary exist.
 
 ## Validation
 
-The exact source files for this increment were built and tested locally:
+The current 44-case suite was run in the local CMake workspace:
 
 | Compiler / configuration | Result |
 |---|---|
@@ -86,29 +94,28 @@ The exact source files for this increment were built and tested locally:
 | Clang 17, Release | Pass |
 | GCC 14.2, AddressSanitizer + UndefinedBehaviorSanitizer | Pass |
 
-The executable reports **22/22 test cases passed**. CTest registers and runs the executable as one test.
+**44/44 test cases pass.** CTest runs the in-repository executable as one registered test. No third-party test or tensor framework is required.
 
-The previous scalar matrix multiplication workflow run [#7](https://github.com/okyanus-11/Ember/actions/runs/51383501448) passed on GCC and Clang. The current reduction/softmax revision's GitHub Actions run [#8](https://github.com/okyanus-11/Ember/actions/runs/51384077483) is pending at the time of this update. Do not mark remote CI green for this revision until it completes successfully.
-
-The workflow initializes a SHA-256 repository explicitly before fetching this repository's event ref. Do not replace that step with default SHA-1 checkout unless the repository's object format changes.
+GitHub Actions run [#15](https://github.com/okyanus-11/Ember/actions/runs/51387415444) passed on both GCC and Clang, including SHA-256 checkout, configure, build, and tests.
 
 ## Known limitations
 
-- Only F32 CPU storage and the four operators listed above exist.
-- Tensor storage is owning and contiguous; strided views, broadcasting, other data types, SIMD, threading, and device storage are not implemented.
-- Axis-aware reductions, normalization, activation functions, and many neural-network operations are not implemented.
-- No computation graph, allocator/memory planner, KV cache, GGUF parser, tokenizer, architecture implementation, model loader, sampler, or text generation exists yet.
-- No CLI, API, model registry/downloader, or GUI exists.
-- The MVP is not complete.
+- No tokenizer exists yet. GGUF metadata is parsed, but tokenization/decoding is not.
+- No transformer architecture, embeddings layer, attention implementation, feed-forward model block, KV cache, sampler, or text-generation loop exists.
+- GGUF support is v3 little-endian metadata/descriptors plus F32 payload decode. It is not full quantized GGUF support.
+- Graph execution is eager and stores intermediate tensors; no memory planner, graph optimizer, operator fusion, or multithreading exists.
+- No SIMD specialization, GPU backend, model registry/downloader, CLI, API, SDK, or GUI exists.
+- Ember cannot currently load and run a real language model end to end. MVP acceptance criteria are not met.
 
 ## Next task
 
-Add tested scalar F32 activation and normalization operators needed for a transformer reference path:
-1. ReLU, SiLU, and GELU with documented formulas.
-2. RMSNorm over a one-dimensional vector with a validated positive epsilon.
-3. Numerical tests for positive/negative inputs, extreme values, shape errors, and normalization properties.
+Implement Ember-owned tokenizer support from GGUF metadata:
+1. Add a validated tokenizer metadata structure for `tokenizer.ggml.model`, tokens, token types, merges, and special-token IDs.
+2. Implement the first selected tokenizer algorithm from its actual metadata contract (byte-level BPE or SentencePiece/Unigram); record the choice and fixture source in an ADR.
+3. Add encode/decode tests for ordinary text, whitespace, byte fallback, special tokens, unknown tokens, malformed vocabulary, and round trips.
+4. Keep tokenizer code independent of third-party tokenizer runtimes.
 
-After those pass, design the computation graph's node/value model and executor around Ember's existing tensor and operator interfaces.
+After a real tokenizer passes, select and document the first decoder-only architecture, then implement its embedding/attention/MLP forward path on the existing Ember graph and operators.
 
 ## Workflow notes
 
