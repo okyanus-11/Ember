@@ -458,7 +458,7 @@ int main() {
         {"graph executes matrix multiplication", graph_executes_matrix_multiplication},
         {"graph executes weighted RMSNorm", graph_executes_weighted_rms_norm},
         {"graph validates feeds", graph_rejects_missing_wrong_and_unexpected_inputs},
-        {"graph builder validates node references", graph_builder_rejects_invalid_references_and_duplicate_inputs},
+        {"graph builder validates node references", graph_builder_rejects_invalid_references_and_duplicate_names},
         {"graph requires outputs", graph_requires_at_least_one_output},
     }};
 
