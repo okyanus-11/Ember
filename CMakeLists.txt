@@ -5,8 +5,10 @@ project(Ember VERSION 0.1.0 LANGUAGES CXX)
 include(CTest)
 
 add_library(ember_engine STATIC
+    engine/src/activation.cpp
     engine/src/elementwise.cpp
     engine/src/matmul.cpp
+    engine/src/normalization.cpp
     engine/src/reduction.cpp
     engine/src/softmax.cpp
     engine/src/tensor.cpp

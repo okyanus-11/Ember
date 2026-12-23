@@ -1,5 +1,7 @@
+#include "ember/ops/activation.hpp"
 #include "ember/ops/elementwise.hpp"
 #include "ember/ops/matmul.hpp"
+#include "ember/ops/normalization.hpp"
 #include "ember/ops/reduction.hpp"
 #include "ember/ops/softmax.hpp"
 #include "ember/tensor/tensor.hpp"
@@ -249,10 +251,99 @@ void softmax_rejects_non_vector_inputs() {
     expect_throws<std::invalid_argument>([&] { (void)ember::ops::softmax(matrix); });
 }
 
+
+void activation_functions_match_reference_values() {
+    const ember::Tensor input(ember::Shape{3}, std::vector<float>{-2.0F, 0.0F, 2.0F});
+    const ember::Tensor relu = ember::ops::relu(input);
+    const ember::Tensor silu = ember::ops::silu(input);
+    const ember::Tensor gelu = ember::ops::gelu(input);
+    CHECK(relu.shape() == input.shape());
+    CHECK(silu.shape() == input.shape());
+    CHECK(gelu.shape() == input.shape());
+    check_near(relu.at(0), 0.0F);
+    check_near(relu.at(1), 0.0F);
+    check_near(relu.at(2), 2.0F);
+    check_near(silu.at(0), -0.23840584F);
+    check_near(silu.at(1), 0.0F);
+    check_near(silu.at(2), 1.76159416F);
+    check_near(gelu.at(0), -0.04550026F);
+    check_near(gelu.at(1), 0.0F);
+    check_near(gelu.at(2), 1.95449974F);
+}
+
+void activation_functions_handle_extreme_values() {
+    const float infinity = std::numeric_limits<float>::infinity();
+    const ember::Tensor input(ember::Shape{4}, std::vector<float>{-infinity, -1000.0F, 1000.0F, infinity});
+    const ember::Tensor relu = ember::ops::relu(input);
+    const ember::Tensor silu = ember::ops::silu(input);
+    const ember::Tensor gelu = ember::ops::gelu(input);
+    CHECK(relu.at(0) == 0.0F);
+    CHECK(relu.at(1) == 0.0F);
+    check_near(relu.at(2), 1000.0F);
+    CHECK(std::isinf(relu.at(3)));
+    CHECK(silu.at(0) == 0.0F);
+    CHECK(silu.at(1) == 0.0F);
+    check_near(silu.at(2), 1000.0F);
+    CHECK(std::isinf(silu.at(3)));
+    CHECK(gelu.at(0) == 0.0F);
+    CHECK(gelu.at(1) == 0.0F);
+    check_near(gelu.at(2), 1000.0F);
+    CHECK(std::isinf(gelu.at(3)));
+}
+
+void activation_functions_propagate_nan() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const ember::Tensor input(ember::Shape{1}, std::vector<float>{nan});
+    CHECK(std::isnan(ember::ops::relu(input).at(0)));
+    CHECK(std::isnan(ember::ops::silu(input).at(0)));
+    CHECK(std::isnan(ember::ops::gelu(input).at(0)));
+}
+
+void rms_norm_normalizes_vector() {
+    const ember::Tensor input(ember::Shape{2}, std::vector<float>{3.0F, 4.0F});
+    const ember::Tensor result = ember::ops::rms_norm(input, 1.0e-5F);
+    CHECK(result.shape() == input.shape());
+    check_near(result.at(0), 0.8485281F);
+    check_near(result.at(1), 1.1313708F);
+    const double mean_square = (static_cast<double>(result.at(0)) * result.at(0)
+        + static_cast<double>(result.at(1)) * result.at(1)) / 2.0;
+    CHECK(std::fabs(mean_square - 1.0) < 1.0e-5);
+}
+
+void rms_norm_applies_learned_weights() {
+    const ember::Tensor input(ember::Shape{2}, std::vector<float>{3.0F, 4.0F});
+    const ember::Tensor weights(ember::Shape{2}, std::vector<float>{2.0F, 0.5F});
+    const ember::Tensor unweighted = ember::ops::rms_norm(input, 1.0e-5F);
+    const ember::Tensor weighted = ember::ops::rms_norm(input, weights, 1.0e-5F);
+    check_near(weighted.at(0), unweighted.at(0) * 2.0F);
+    check_near(weighted.at(1), unweighted.at(1) * 0.5F);
+}
+
+void rms_norm_handles_empty_vectors() {
+    const ember::Tensor input(ember::Shape{0});
+    const ember::Tensor weights(ember::Shape{0});
+    CHECK(ember::ops::rms_norm(input, 1.0e-5F).empty());
+    CHECK(ember::ops::rms_norm(input, weights, 1.0e-5F).empty());
+}
+
+void rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values() {
+    const ember::Tensor matrix(ember::Shape{1, 2}, std::vector<float>{1.0F, 2.0F});
+    const ember::Tensor vector(ember::Shape{2}, std::vector<float>{1.0F, 2.0F});
+    const ember::Tensor wrong_weights(ember::Shape{1}, std::vector<float>{1.0F});
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::rms_norm(matrix, 1.0e-5F); });
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::rms_norm(vector, wrong_weights, 1.0e-5F); });
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::rms_norm(vector, 0.0F); });
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::rms_norm(vector, -1.0F); });
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::rms_norm(vector, std::numeric_limits<float>::infinity()); });
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::rms_norm(vector, std::numeric_limits<float>::quiet_NaN()); });
+    const ember::Tensor non_finite(ember::Shape{2}, std::vector<float>{1.0F, std::numeric_limits<float>::infinity()});
+    expect_throws<std::domain_error>([&] { (void)ember::ops::rms_norm(non_finite, 1.0e-5F); });
+}
+
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 22> tests{{
+    const std::array<TestCase, 29> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -275,6 +366,13 @@ int main() {
         {"softmax handles infinities", softmax_handles_infinities_explicitly},
         {"softmax rejects NaN and all negative infinity", softmax_rejects_nan_and_all_negative_infinity},
         {"softmax rejects non-vector inputs", softmax_rejects_non_vector_inputs},
+        {"activation functions match reference values", activation_functions_match_reference_values},
+        {"activation functions handle extreme values", activation_functions_handle_extreme_values},
+        {"activation functions propagate NaN", activation_functions_propagate_nan},
+        {"RMSNorm normalizes vector", rms_norm_normalizes_vector},
+        {"RMSNorm applies learned weights", rms_norm_applies_learned_weights},
+        {"RMSNorm handles empty vector", rms_norm_handles_empty_vectors},
+        {"RMSNorm rejects invalid inputs", rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values},
     }};
 
     std::size_t failures = 0;
