@@ -7,6 +7,8 @@ include(CTest)
 add_library(ember_engine STATIC
     engine/src/elementwise.cpp
     engine/src/matmul.cpp
+    engine/src/reduction.cpp
+    engine/src/softmax.cpp
     engine/src/tensor.cpp
 )
 add_library(Ember::Engine ALIAS ember_engine)

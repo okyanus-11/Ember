@@ -1,11 +1,14 @@
 #include "ember/ops/elementwise.hpp"
 #include "ember/ops/matmul.hpp"
+#include "ember/ops/reduction.hpp"
+#include "ember/ops/softmax.hpp"
 #include "ember/tensor/tensor.hpp"
 
 #include <array>
 #include <cmath>
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -179,10 +182,77 @@ void rejects_incompatible_inner_dimensions() {
     expect_throws<std::invalid_argument>([&] { (void)ember::ops::matmul(left, right); });
 }
 
+
+
+void reduces_all_elements_with_wide_accumulation() {
+    const ember::Tensor input(ember::Shape{2, 2}, std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F});
+    check_near(ember::ops::reduce_sum(input), 10.0F);
+    const ember::Tensor scalar(ember::Shape{}, std::vector<float>{-2.25F});
+    check_near(ember::ops::reduce_sum(scalar), -2.25F);
+}
+
+void empty_tensor_sum_is_zero() {
+    const ember::Tensor input(ember::Shape{0, 4});
+    CHECK(ember::ops::reduce_sum(input) == 0.0F);
+}
+
+void softmax_normalizes_vector() {
+    const ember::Tensor input(ember::Shape{3}, std::vector<float>{1.0F, 2.0F, 3.0F});
+    const ember::Tensor result = ember::ops::softmax(input);
+    CHECK(result.shape() == input.shape());
+    check_near(result.at(0), 0.09003057F);
+    check_near(result.at(1), 0.24472848F);
+    check_near(result.at(2), 0.66524094F);
+    check_near(ember::ops::reduce_sum(result), 1.0F);
+}
+
+void softmax_is_stable_for_large_logits() {
+    const ember::Tensor input(ember::Shape{3}, std::vector<float>{10000.0F, 10001.0F, 10002.0F});
+    const ember::Tensor result = ember::ops::softmax(input);
+    check_near(result.at(0), 0.09003057F);
+    check_near(result.at(1), 0.24472848F);
+    check_near(result.at(2), 0.66524094F);
+}
+
+void softmax_handles_empty_vector() {
+    const ember::Tensor input(ember::Shape{0});
+    const ember::Tensor result = ember::ops::softmax(input);
+    CHECK(result.shape() == input.shape());
+    CHECK(result.empty());
+}
+
+void softmax_handles_infinities_explicitly() {
+    const float infinity = std::numeric_limits<float>::infinity();
+    const ember::Tensor input(ember::Shape{3}, std::vector<float>{infinity, 4.0F, infinity});
+    const ember::Tensor result = ember::ops::softmax(input);
+    check_near(result.at(0), 0.5F);
+    CHECK(result.at(1) == 0.0F);
+    check_near(result.at(2), 0.5F);
+
+    const ember::Tensor negative_infinity(ember::Shape{2}, std::vector<float>{0.0F, -infinity});
+    const ember::Tensor negative_result = ember::ops::softmax(negative_infinity);
+    check_near(negative_result.at(0), 1.0F);
+    CHECK(negative_result.at(1) == 0.0F);
+}
+
+void softmax_rejects_nan_and_all_negative_infinity() {
+    const float infinity = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const ember::Tensor nan_input(ember::Shape{2}, std::vector<float>{1.0F, nan});
+    const ember::Tensor negative_infinity_input(ember::Shape{2}, std::vector<float>{-infinity, -infinity});
+    expect_throws<std::domain_error>([&] { (void)ember::ops::softmax(nan_input); });
+    expect_throws<std::domain_error>([&] { (void)ember::ops::softmax(negative_infinity_input); });
+}
+
+void softmax_rejects_non_vector_inputs() {
+    const ember::Tensor matrix(ember::Shape{1, 2}, std::vector<float>{1.0F, 2.0F});
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::softmax(matrix); });
+}
+
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 14> tests{{
+    const std::array<TestCase, 22> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -197,6 +267,14 @@ int main() {
         {"handles empty output dimensions", handles_empty_output_dimensions},
         {"rejects non-matrix operands", rejects_non_matrix_operands},
         {"rejects incompatible inner dimensions", rejects_incompatible_inner_dimensions},
+        {"reduces all elements", reduces_all_elements_with_wide_accumulation},
+        {"empty sum is zero", empty_tensor_sum_is_zero},
+        {"softmax normalizes vector", softmax_normalizes_vector},
+        {"softmax stable for large logits", softmax_is_stable_for_large_logits},
+        {"softmax handles empty vector", softmax_handles_empty_vector},
+        {"softmax handles infinities", softmax_handles_infinities_explicitly},
+        {"softmax rejects NaN and all negative infinity", softmax_rejects_nan_and_all_negative_infinity},
+        {"softmax rejects non-vector inputs", softmax_rejects_non_vector_inputs},
     }};
 
     std::size_t failures = 0;
