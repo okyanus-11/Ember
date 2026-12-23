@@ -6,7 +6,7 @@ a llama.cpp wrapper, or a rebranded third-party runtime.
 
 > **Early development:** the repository currently contains a C++20 build and
 > test foundation, an owning F32 CPU tensor, elementwise addition, and a
-> scalar 2D matrix multiplication operator. Model loading and text generation
+> scalar 2D matrix multiplication operator, scalar 2D matrix multiplication, whole-tensor sum reduction, and stable 1D softmax. Model loading and text generation
 > are not implemented yet.
 
 ## Engineering constraints
@@ -47,6 +47,8 @@ For a debug build, replace Release with Debug. Set
 - **ember::ops::add:** same-shape elementwise addition without broadcasting.
 - **ember::ops::matmul:** scalar 2D matrix multiplication,
   [M,K] × [K,N] → [M,N], with rank and inner-dimension validation.
+- **ember::ops::reduce_sum:** whole-tensor sum using a wider accumulation type; empty input returns zero.
+- **ember::ops::softmax:** numerically stable 1D softmax with documented empty/non-finite behavior.
 
 See docs/PROJECT_STATUS.md for the live checkpoint and docs/decisions/ for
 accepted architecture decisions.

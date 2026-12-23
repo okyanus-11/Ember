@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-23  
 **Repository:** https://github.com/okyanus-11/Ember  
 **Primary branch:** **main**  
-**Current state:** C++20 foundation, F32 tensor storage, elementwise addition, and scalar 2D matrix multiplication are implemented. No model inference is implemented yet.
+**Current state:** C++20 foundation, F32 tensor storage, elementwise addition, scalar 2D matrix multiplication, whole-tensor sum reduction, and stable 1D softmax are implemented. No model inference is implemented yet.
 
 ## Current checkpoint
 
@@ -20,8 +20,10 @@
 - [x] Bounds-checked indexed access and span-based value access
 - [x] F32 same-shape elementwise addition
 - [x] Scalar 2D F32 matrix multiplication with rank and dimension validation
-- [x] Numerical tests for rectangular products, output shapes, zero inner dimensions, empty outputs, and invalid operands
-- [ ] Reductions and stable softmax
+- [x] Whole-tensor F32 sum reduction with double-precision accumulation
+- [x] Numerically stable 1D softmax
+- [x] Edge-case tests for empty tensors, large logits, NaN, and infinities
+- [ ] Axis-aware reductions and softmax
 - [ ] Normalization and activation operators
 - [ ] Computation graph and executor
 - [ ] GGUF parser
@@ -33,9 +35,9 @@
 
 ## Latest implementation commit
 
-`7f37448d98fe142eb6654bf2056ef35e5985bbc1dafb5e145507b8b6104efe43` — `feat(engine): add scalar F32 matrix multiplication`
+`441f3ea3247fec110aa9481ff841f10e49d7095f87b1d3922edb7819d261bf9e` — `feat(engine): add F32 reduction and stable softmax`
 
-This commit adds `ember::ops::matmul`, its public header, CMake integration, and six additional test cases. The operator computes `[M,K] × [K,N] → [M,N]` using Ember's scalar CPU implementation.
+This commit adds `ember::ops::reduce_sum` and `ember::ops::softmax`, CMake integration, and eight new test cases.
 
 ## Implemented engine slice
 
@@ -48,20 +50,20 @@ This commit adds `ember::ops::matmul`, its public header, CMake integration, and
 - Construction from explicit values requires an exact element-count match.
 - `at()` checks bounds. `values()` exposes mutable or const `std::span` views without transferring ownership.
 
-### Elementwise addition
+### Implemented operators
 
-- `ember::ops::add(left, right)` performs scalar CPU F32 elementwise addition.
-- Inputs must have identical shapes. Broadcasting is not implemented.
-- The operation returns a new tensor and does not mutate either input.
+- `ember::ops::add(left, right)`: same-shape F32 elementwise addition. Broadcasting is not implemented.
+- `ember::ops::matmul(left, right)`: scalar 2D F32 multiplication `[M,K] × [K,N] → [M,N]`; rank and inner dimensions are validated.
+- `ember::ops::reduce_sum(input)`: sum of all tensor elements, accumulated in double and returned as F32. Empty input returns the additive identity, zero.
+- `ember::ops::softmax(input)`: stable one-dimensional softmax using max subtraction and a double-precision denominator.
 
-### Matrix multiplication
+### Softmax edge-case policy
 
-- `ember::ops::matmul(left, right)` requires two rank-2 tensors.
-- The left inner dimension must equal the right row count.
-- Output shape is `[left.rows, right.columns]`.
-- A zero-sized inner dimension produces a zero-filled output; zero output rows or columns produce an empty tensor.
-- The scalar `i-k-j` loop reuses each left-hand value while traversing contiguous right-hand/output rows.
-- No external math, tensor, or inference library is used.
+- Rank must be exactly one; otherwise `std::invalid_argument` is thrown.
+- Empty vectors return empty vectors.
+- NaN values and vectors containing only negative infinity throw `std::domain_error`.
+- If positive infinity occurs, probability is distributed uniformly among positive-infinity entries; all other entries receive zero.
+- Negative infinity receives zero probability when another finite or positive-infinity maximum exists.
 
 ## Decisions already established
 
@@ -84,29 +86,29 @@ The exact source files for this increment were built and tested locally:
 | Clang 17, Release | Pass |
 | GCC 14.2, AddressSanitizer + UndefinedBehaviorSanitizer | Pass |
 
-The executable reports **14/14 test cases passed**. CTest registers and runs the test executable as one test.
+The executable reports **22/22 test cases passed**. CTest registers and runs the executable as one test.
 
-The previous baseline GitHub Actions run [#6](https://github.com/okyanus-11/Ember/actions/runs/51380351208) passed on both GCC and Clang. The matrix multiplication commit's workflow run [#7](https://github.com/okyanus-11/Ember/actions/runs/51383501448) was still running at the last check; do not call that revision's remote CI green until it completes.
+The previous scalar matrix multiplication workflow run [#7](https://github.com/okyanus-11/Ember/actions/runs/51383501448) passed on GCC and Clang. The current reduction/softmax revision's GitHub Actions run [#8](https://github.com/okyanus-11/Ember/actions/runs/51384077483) is pending at the time of this update. Do not mark remote CI green for this revision until it completes successfully.
 
-The workflow initializes a SHA-256 repository explicitly before fetching this repository's event ref. Do not replace that step with the default SHA-1 checkout unless the repository's object format changes.
+The workflow initializes a SHA-256 repository explicitly before fetching this repository's event ref. Do not replace that step with default SHA-1 checkout unless the repository's object format changes.
 
 ## Known limitations
 
-- Only F32 CPU storage, same-shape elementwise addition, and scalar 2D matrix multiplication exist.
+- Only F32 CPU storage and the four operators listed above exist.
 - Tensor storage is owning and contiguous; strided views, broadcasting, other data types, SIMD, threading, and device storage are not implemented.
-- Reductions, softmax, normalization, activations, and other neural-network operators do not exist yet.
+- Axis-aware reductions, normalization, activation functions, and many neural-network operations are not implemented.
 - No computation graph, allocator/memory planner, KV cache, GGUF parser, tokenizer, architecture implementation, model loader, sampler, or text generation exists yet.
 - No CLI, API, model registry/downloader, or GUI exists.
 - The MVP is not complete.
 
 ## Next task
 
-Implement a first set of scalar F32 operators in Ember's CPU backend:
-1. A sum reduction over all tensor elements, including a defined result for empty tensors.
-2. Numerically stable softmax over a one-dimensional tensor, with explicit handling of empty input and non-finite values.
-3. Tests for ordinary values, large logits, underflow/overflow resistance, empty inputs, and invalid shapes.
+Add tested scalar F32 activation and normalization operators needed for a transformer reference path:
+1. ReLU, SiLU, and GELU with documented formulas.
+2. RMSNorm over a one-dimensional vector with a validated positive epsilon.
+3. Numerical tests for positive/negative inputs, extreme values, shape errors, and normalization properties.
 
-Then add axis-aware reductions/softmax only after the one-dimensional reference behavior is tested. Continue with normalization and activation operators before building the computation graph.
+After those pass, design the computation graph's node/value model and executor around Ember's existing tensor and operator interfaces.
 
 ## Workflow notes
 
