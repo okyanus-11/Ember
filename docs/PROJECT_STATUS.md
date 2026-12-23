@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-23  
 **Repository:** https://github.com/okyanus-11/Ember  
-**Primary branch:** \`main\`  
+**Primary branch:** **main**  
 **Current state:** C++20 build/test foundation and the first Ember-owned F32 CPU tensor operation are implemented. No model inference is implemented yet.
 
 ## Current checkpoint
@@ -13,6 +13,7 @@
 - [x] CMake 3.20+ build foundation
 - [x] CTest-based test harness with no third-party test/runtime dependency
 - [x] GCC and Clang GitHub Actions CI workflow
+- [x] SHA-256-aware CI checkout for this repository's Git object format
 - [x] Owning contiguous row-major F32 tensor
 - [x] Checked shape element-count calculation and explicit data-size validation
 - [x] Rank-zero scalar and zero-extent empty tensor semantics
@@ -30,24 +31,28 @@
 
 ## Latest implementation commit
 
-\`a350fc0b49f9555c3f39243dc0ab9f13afb71cd0a63ec628dcb1a08f8ed5ed9e\` — \`feat(engine): add initial F32 CPU tensor core\`
+**Engine implementation:**  
+a350fc0b49f9555c3f39243dc0ab9f13afb71cd0a63ec628dcb1a08f8ed5ed9e — feat(engine): add initial F32 CPU tensor core
 
-This commit adds the CMake project, engine library, first tensor/elementwise implementation, eight test cases, two architecture decision records, an initial CI workflow, and an updated README.
+**CI compatibility fix:**  
+52f692a750564e78647f5126373a0a243f0a17588f17b6dbc385e21a85ddfcba — ci: initialize SHA-256 Git worktree
+
+The engine commit adds the CMake project, engine library, first tensor/elementwise implementation, eight test cases, two architecture decision records, an initial CI workflow, and an updated README. The CI fix ensures GitHub Actions initializes a SHA-256 worktree before fetching this repository.
 
 ## Implemented engine slice
 
 ### Tensor storage
 
-- \`ember::Tensor\` owns contiguous \`float\` values in row-major order.
-- Shape extents use \`std::size_t\`; non-empty shape products are checked for overflow before allocation.
+- **ember::Tensor** owns contiguous float values in row-major order.
+- Shape extents use std::size_t; non-empty shape products are checked for overflow before allocation.
 - A rank-zero shape is a one-element scalar.
 - Any shape containing a zero extent is an empty tensor, including shapes whose other extents would overflow if multiplied without the zero.
 - Construction from explicit values requires an exact element-count match.
-- \`at()\` checks bounds. \`values()\` exposes mutable or const \`std::span\` views without transferring ownership.
+- at() checks bounds. values() exposes mutable or const std::span views without transferring ownership.
 
 ### First operator
 
-- \`ember::ops::add(left, right)\` performs scalar CPU F32 elementwise addition.
+- **ember::ops::add(left, right)** performs scalar CPU F32 elementwise addition.
 - Inputs must have identical shapes. Broadcasting is not implemented.
 - The operation returns a new tensor and does not mutate either input.
 
@@ -56,7 +61,7 @@ This commit adds the CMake project, engine library, first tensor/elementwise imp
 - Ember implements its own tensors, operators, graph execution, model loading, CPU kernels, and future GPU kernels.
 - No llama.cpp, ggml, Ollama runtime, PyTorch, TensorFlow, ONNX Runtime, MLX, Triton, NumPy, or equivalent third-party inference/tensor runtime may be used in the production inference path.
 - C++20 and CMake are accepted for the native core; see [ADR 0001](decisions/0001-core-language.md).
-- The initial tensor is contiguous row-major F32 with an owning \`std::vector<float>\`; see [ADR 0002](decisions/0002-tensor-storage.md).
+- The initial tensor is contiguous row-major F32 with an owning std::vector<float>; see [ADR 0002](decisions/0002-tensor-storage.md).
 - The first backend is a portable scalar CPU reference implementation.
 - GGUF parsing must be implemented by Ember itself.
 - CUDA is deferred until CPU correctness is established.
@@ -64,7 +69,7 @@ This commit adds the CMake project, engine library, first tensor/elementwise imp
 
 ## Validation
 
-The exact committed source files were built and tested in the local CMake workspace:
+The exact engine source files were built and tested in the local CMake workspace:
 
 | Compiler / configuration | Result |
 |---|---|
@@ -75,7 +80,11 @@ The exact committed source files were built and tested in the local CMake worksp
 
 The test executable reports **8/8 test cases passed**. CTest registers and runs the test executable as one test.
 
-GitHub Actions workflow run [#1](https://github.com/okyanus-11/Ember/actions/runs/51379334747) was **in progress** at the last status check. Do not mark remote CI green until that run completes successfully.
+GitHub Actions run [#4](https://github.com/okyanus-11/Ember/actions/runs/51380036926) passed on both matrix jobs:
+- GCC: SHA-256 checkout, configure, build, and tests passed.
+- Clang: SHA-256 checkout, configure, build, and tests passed.
+
+The first three CI attempts exposed the repository's SHA-256 Git object format and the default SHA-1 initialization performed by actions/checkout. The workflow now initializes a SHA-256 repository explicitly and fetches the event ref. Do not remove this setup unless the repository's object format changes.
 
 ## Known limitations
 
@@ -92,7 +101,7 @@ Implement a portable scalar **2D F32 matrix multiplication** operator in Ember's
 
 ## Workflow notes
 
-- Work only in \`okyanus-11/Ember\` and use \`main\` as the primary branch.
+- Work only in **okyanus-11/Ember** and use **main** as the primary branch.
 - Add tests with each meaningful engine change and run the full CTest suite.
 - Keep the scalar CPU path as the correctness reference for later optimized kernels.
 - Do not claim model-format, architecture, API, or inference compatibility until the corresponding implementation and tests exist.
