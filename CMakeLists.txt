@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(Ember VERSION 0.1.0 LANGUAGES CXX)
+
+include(CTest)
+
+add_library(ember_engine STATIC
+    engine/src/elementwise.cpp
+    engine/src/tensor.cpp
+)
+add_library(Ember::Engine ALIAS ember_engine)
+
+target_include_directories(ember_engine
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/engine/include>
+)
+target_compile_features(ember_engine PUBLIC cxx_std_20)
+set_target_properties(ember_engine PROPERTIES CXX_EXTENSIONS OFF)
+
+function(ember_enable_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+ember_enable_warnings(ember_engine)
+
+if(BUILD_TESTING)
+    add_executable(ember_engine_tests
+        tests/engine/test_tensor.cpp
+    )
+    target_link_libraries(ember_engine_tests PRIVATE Ember::Engine)
+    target_compile_features(ember_engine_tests PRIVATE cxx_std_20)
+    set_target_properties(ember_engine_tests PROPERTIES CXX_EXTENSIONS OFF)
+    ember_enable_warnings(ember_engine_tests)
+
+    add_test(NAME ember_engine_tests COMMAND ember_engine_tests)
+endif()
