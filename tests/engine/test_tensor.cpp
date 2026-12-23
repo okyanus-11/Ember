@@ -1,7 +1,9 @@
 #include "ember/ops/elementwise.hpp"
+#include "ember/ops/matmul.hpp"
 #include "ember/tensor/tensor.hpp"
 
 #include <array>
+#include <cmath>
 #include <exception>
 #include <iostream>
 #include <limits>
@@ -39,16 +41,17 @@ void expect_throws(Callable&& callable) {
     throw std::runtime_error("expected exception was not thrown");
 }
 
+void check_near(const float actual, const float expected, const float tolerance = 1.0e-5F) {
+    CHECK(std::fabs(actual - expected) <= tolerance);
+}
+
 void constructs_zero_initialized_tensor() {
     const ember::Tensor tensor(ember::Shape{2, 3});
-
     CHECK(tensor.shape() == ember::Shape({2, 3}));
     CHECK(tensor.rank() == 2);
     CHECK(tensor.size() == 6);
     CHECK(!tensor.empty());
-    for (const float value : tensor.values()) {
-        CHECK(value == 0.0F);
-    }
+    for (const float value : tensor.values()) CHECK(value == 0.0F);
 }
 
 void constructs_scalar_and_empty_tensors() {
@@ -56,11 +59,9 @@ void constructs_scalar_and_empty_tensors() {
     CHECK(scalar.rank() == 0);
     CHECK(scalar.size() == 1);
     CHECK(scalar.at(0) == 0.0F);
-
     const ember::Tensor empty(ember::Shape{2, 0, 4});
     CHECK(empty.size() == 0);
     CHECK(empty.empty());
-
     const ember::Tensor empty_with_large_extents(
         ember::Shape{std::numeric_limits<std::size_t>::max(), 2, 0});
     CHECK(empty_with_large_extents.empty());
@@ -90,10 +91,8 @@ void checks_index_bounds() {
 void adds_tensors_without_mutating_inputs() {
     const ember::Tensor left(ember::Shape{2, 2}, std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F});
     const ember::Tensor right(ember::Shape{2, 2}, std::vector<float>{5.0F, 6.0F, 7.0F, 8.0F});
-
     const ember::Tensor result = ember::ops::add(left, right);
     const std::array<float, 4> expected{6.0F, 8.0F, 10.0F, 12.0F};
-
     CHECK(result.shape() == left.shape());
     CHECK(result.size() == expected.size());
     for (std::size_t index = 0; index < expected.size(); ++index) {
@@ -108,26 +107,82 @@ void adds_scalar_and_empty_tensors() {
     const ember::Tensor scalar_right(ember::Shape{}, std::vector<float>{1.5F});
     const ember::Tensor scalar_result = ember::ops::add(scalar_left, scalar_right);
     CHECK(scalar_result.at(0) == 4.0F);
-
     const ember::Tensor empty_left(ember::Shape{0});
     const ember::Tensor empty_right(ember::Shape{0});
     const ember::Tensor empty_result = ember::ops::add(empty_left, empty_right);
     CHECK(empty_result.empty());
 }
 
-void rejects_mismatched_shapes_without_broadcasting() {
+void rejects_mismatched_addition_shapes() {
     const ember::Tensor left(ember::Shape{2}, std::vector<float>{1.0F, 2.0F});
     const ember::Tensor right(ember::Shape{1, 2}, std::vector<float>{3.0F, 4.0F});
-
     expect_throws<std::invalid_argument>([&left, &right] {
         (void)ember::ops::add(left, right);
     });
 }
 
+void multiplies_rectangular_matrices() {
+    const ember::Tensor left(ember::Shape{2, 3}, std::vector<float>{1, 2, 3, 4, 5, 6});
+    const ember::Tensor right(ember::Shape{3, 2}, std::vector<float>{7, 8, 9, 10, 11, 12});
+    const ember::Tensor result = ember::ops::matmul(left, right);
+    CHECK(result.shape() == ember::Shape({2, 2}));
+    check_near(result.at(0), 58.0F);
+    check_near(result.at(1), 64.0F);
+    check_near(result.at(2), 139.0F);
+    check_near(result.at(3), 154.0F);
+}
+
+void multiplies_non_square_output() {
+    const ember::Tensor left(ember::Shape{3, 2}, std::vector<float>{1, 2, 3, 4, 5, 6});
+    const ember::Tensor right(ember::Shape{2, 4}, std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8});
+    const ember::Tensor result = ember::ops::matmul(left, right);
+    const std::array<float, 12> expected{11, 14, 17, 20, 23, 30, 37, 44, 35, 46, 57, 68};
+    CHECK(result.shape() == ember::Shape({3, 4}));
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        check_near(result.at(index), expected[index]);
+    }
+}
+
+void handles_zero_inner_dimension() {
+    const ember::Tensor left(ember::Shape{2, 0});
+    const ember::Tensor right(ember::Shape{0, 3});
+    const ember::Tensor result = ember::ops::matmul(left, right);
+    CHECK(result.shape() == ember::Shape({2, 3}));
+    CHECK(result.size() == 6);
+    for (const float value : result.values()) CHECK(value == 0.0F);
+}
+
+void handles_empty_output_dimensions() {
+    const ember::Tensor no_rows(ember::Shape{0, 3});
+    const ember::Tensor three_by_two(
+        ember::Shape{3, 2}, std::vector<float>{1, 2, 3, 4, 5, 6});
+    const ember::Tensor empty_rows = ember::ops::matmul(no_rows, three_by_two);
+    CHECK(empty_rows.shape() == ember::Shape({0, 2}));
+    CHECK(empty_rows.empty());
+
+    const ember::Tensor two_by_zero(ember::Shape{2, 0});
+    const ember::Tensor zero_columns = ember::ops::matmul(three_by_two, two_by_zero);
+    CHECK(zero_columns.shape() == ember::Shape({3, 0}));
+    CHECK(zero_columns.empty());
+}
+
+void rejects_non_matrix_operands() {
+    const ember::Tensor vector(ember::Shape{2}, std::vector<float>{1, 2});
+    const ember::Tensor matrix(ember::Shape{2, 2}, std::vector<float>{1, 2, 3, 4});
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::matmul(vector, matrix); });
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::matmul(matrix, vector); });
+}
+
+void rejects_incompatible_inner_dimensions() {
+    const ember::Tensor left(ember::Shape{2, 3});
+    const ember::Tensor right(ember::Shape{4, 2});
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::matmul(left, right); });
+}
+
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 8> tests{{
+    const std::array<TestCase, 14> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -135,7 +190,13 @@ int main() {
         {"checks index bounds", checks_index_bounds},
         {"adds tensors without mutating inputs", adds_tensors_without_mutating_inputs},
         {"adds scalar and empty tensors", adds_scalar_and_empty_tensors},
-        {"rejects mismatched shapes", rejects_mismatched_shapes_without_broadcasting},
+        {"rejects mismatched addition shapes", rejects_mismatched_addition_shapes},
+        {"multiplies rectangular matrices", multiplies_rectangular_matrices},
+        {"multiplies non-square output", multiplies_non_square_output},
+        {"handles zero inner dimension", handles_zero_inner_dimension},
+        {"handles empty output dimensions", handles_empty_output_dimensions},
+        {"rejects non-matrix operands", rejects_non_matrix_operands},
+        {"rejects incompatible inner dimensions", rejects_incompatible_inner_dimensions},
     }};
 
     std::size_t failures = 0;
@@ -148,7 +209,6 @@ int main() {
             std::cerr << "[FAIL] " << test.name << ": " << error.what() << '\n';
         }
     }
-
     std::cout << tests.size() - failures << '/' << tests.size() << " tests passed\n";
     return failures == 0 ? 0 : 1;
 }
