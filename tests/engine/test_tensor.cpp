@@ -1,3 +1,4 @@
+#include "ember/formats/gguf.hpp"
 #include "ember/graph/graph.hpp"
 #include "ember/ops/activation.hpp"
 #include "ember/ops/elementwise.hpp"
@@ -8,6 +9,9 @@
 #include "ember/tensor/tensor.hpp"
 
 #include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
 #include <cmath>
 #include <exception>
 #include <iostream>
@@ -20,6 +24,92 @@
 #include <vector>
 
 namespace {
+
+struct GgufFixtureOptions {
+    std::uint32_t version{3};
+    std::uint32_t alignment{32};
+    std::uint32_t alignment_type{4};
+    std::uint64_t tensor_offset{0};
+    std::uint32_t tensor_type{0};
+    std::uint32_t dimension_count{2};
+    ember::Shape dimensions{2, 2};
+    bool include_alignment{true};
+    bool duplicate_metadata{false};
+    bool malformed_array_type{false};
+    bool truncate_tensor{false};
+    bool null_tensor_name{false};
+    bool include_tensor{true};
+};
+
+class GgufByteWriter final {
+public:
+    void u8(std::uint8_t value) { bytes_.push_back(static_cast<std::byte>(value)); }
+    void u32(std::uint32_t value) {
+        for (unsigned int i = 0; i < 4; ++i) u8(static_cast<std::uint8_t>((value >> (i * 8U)) & 0xffU));
+    }
+    void u64(std::uint64_t value) {
+        for (unsigned int i = 0; i < 8; ++i) u8(static_cast<std::uint8_t>((value >> (i * 8U)) & 0xffU));
+    }
+    void string(std::string_view value) {
+        u64(static_cast<std::uint64_t>(value.size()));
+        for (const unsigned char ch : value) u8(ch);
+    }
+    void pad_to(std::size_t alignment) {
+        while (bytes_.size() % alignment != 0) u8(0);
+    }
+    void f32(float value) { u32(std::bit_cast<std::uint32_t>(value)); }
+    [[nodiscard]] std::vector<std::byte> take() && { return std::move(bytes_); }
+private:
+    std::vector<std::byte> bytes_;
+};
+
+[[nodiscard]] std::vector<std::byte> make_gguf_fixture(const GgufFixtureOptions& options = {}) {
+    GgufByteWriter file;
+    for (const char ch : std::string_view("GGUF")) file.u8(static_cast<std::uint8_t>(ch));
+
+    std::uint64_t metadata_count = options.include_alignment ? 3 : 2;
+    if (options.duplicate_metadata) ++metadata_count;
+    file.u32(options.version);
+    file.u64(options.include_tensor ? 1U : 0U);
+    file.u64(metadata_count);
+
+    if (options.include_alignment) {
+        file.string("general.alignment");
+        file.u32(options.alignment_type);
+        file.u32(options.alignment);
+    }
+    file.string("general.architecture");
+    file.u32(8);
+    file.string("llama");
+    file.string("tokenizer.ggml.tokens");
+    file.u32(9);
+    file.u32(options.malformed_array_type ? 99U : 8U);
+    file.u64(2);
+    file.string("alpha");
+    file.string("beta");
+    if (options.duplicate_metadata) {
+        file.string("general.architecture");
+        file.u32(8);
+        file.string("duplicate");
+    }
+
+    if (options.include_tensor) {
+        const std::string tensor_name = options.null_tensor_name ? std::string("w\0eight", 7) : "weight";
+        file.string(tensor_name);
+        file.u32(options.dimension_count);
+        for (std::size_t i = 0; i < options.dimensions.size(); ++i) file.u64(options.dimensions[i]);
+        file.u32(options.tensor_type);
+        file.u64(options.tensor_offset);
+        file.pad_to(32);
+        file.f32(1.0F);
+        file.f32(2.0F);
+        if (!options.truncate_tensor) {
+            file.f32(3.0F);
+            file.f32(4.0F);
+        }
+    }
+    return std::move(file).take();
+}
 
 struct TestCase {
     std::string_view name;
@@ -421,10 +511,160 @@ void graph_requires_at_least_one_output() {
     expect_throws<std::logic_error>([&] { (void)ember::graph::Executor{}.run(graph, feeds); });
 }
 
+
+void gguf_parser_reads_header_metadata_arrays_and_f32_tensor() {
+    const auto bytes = make_gguf_fixture();
+    const auto file = ember::formats::GgufParser::parse(bytes);
+    CHECK(file.version == 3);
+    CHECK(file.alignment == 32);
+    CHECK(file.tensor_count == 1);
+    CHECK(file.metadata_count == 3);
+    CHECK(file.data_start % 32 == 0);
+    CHECK(std::get<std::uint32_t>(file.metadata.at("general.alignment")) == 32);
+    CHECK(std::get<std::string>(file.metadata.at("general.architecture")) == "llama");
+    const auto& tokens = std::get<ember::formats::GgufMetadataArray>(
+        file.metadata.at("tokenizer.ggml.tokens"));
+    CHECK(tokens.element_type == ember::formats::GgufMetadataType::String);
+    CHECK(tokens.values.size() == 2);
+    CHECK(std::get<std::string>(tokens.values[0]) == "alpha");
+    CHECK(std::get<std::string>(tokens.values[1]) == "beta");
+
+    const auto& tensor = file.tensor("weight");
+    CHECK(tensor.dimensions == ember::Shape({2, 2}));
+    CHECK(tensor.type == 0);
+    CHECK(tensor.offset == 0);
+    CHECK(tensor.byte_size.has_value());
+    CHECK(*tensor.byte_size == 16);
+    const auto payload = file.tensor_data(bytes, "weight");
+    CHECK(payload.size() == 16);
+    CHECK(std::to_integer<std::uint8_t>(payload[2]) == 128);
+    CHECK(std::to_integer<std::uint8_t>(payload[3]) == 63);
+}
+
+void gguf_parser_uses_default_alignment_when_missing() {
+    GgufFixtureOptions options;
+    options.include_alignment = false;
+    const auto bytes = make_gguf_fixture(options);
+    const auto file = ember::formats::GgufParser::parse(bytes);
+    CHECK(file.alignment == 32);
+}
+
+void gguf_parser_rejects_bad_magic_unsupported_version_and_truncation() {
+    auto bad_magic = make_gguf_fixture();
+    bad_magic[0] = std::byte{'B'};
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(bad_magic);
+    });
+
+    GgufFixtureOptions old_version;
+    old_version.version = 2;
+    const auto unsupported = make_gguf_fixture(old_version);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(unsupported);
+    });
+
+    const std::array<std::byte, 7> truncated{};
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(truncated);
+    });
+}
+
+void gguf_parser_rejects_invalid_alignment_and_duplicate_metadata() {
+    GgufFixtureOptions bad_alignment;
+    bad_alignment.alignment = 7;
+    const auto bad_alignment_bytes = make_gguf_fixture(bad_alignment);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(bad_alignment_bytes);
+    });
+
+    GgufFixtureOptions wrong_alignment_type;
+    wrong_alignment_type.alignment_type = 5;
+    const auto wrong_alignment_bytes = make_gguf_fixture(wrong_alignment_type);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(wrong_alignment_bytes);
+    });
+
+    GgufFixtureOptions duplicate;
+    duplicate.duplicate_metadata = true;
+    const auto duplicate_bytes = make_gguf_fixture(duplicate);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(duplicate_bytes);
+    });
+}
+
+void gguf_parser_rejects_bad_dimensions_names_and_array_types() {
+    GgufFixtureOptions no_dimensions;
+    no_dimensions.dimension_count = 0;
+    no_dimensions.dimensions.clear();
+    const auto no_dimensions_bytes = make_gguf_fixture(no_dimensions);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(no_dimensions_bytes);
+    });
+
+    GgufFixtureOptions null_name;
+    null_name.null_tensor_name = true;
+    const auto null_name_bytes = make_gguf_fixture(null_name);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(null_name_bytes);
+    });
+
+    GgufFixtureOptions bad_array;
+    bad_array.malformed_array_type = true;
+    const auto bad_array_bytes = make_gguf_fixture(bad_array);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(bad_array_bytes);
+    });
+}
+
+void gguf_parser_checks_tensor_offsets_and_payload_bounds() {
+    GgufFixtureOptions misaligned;
+    misaligned.tensor_offset = 1;
+    const auto misaligned_bytes = make_gguf_fixture(misaligned);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(misaligned_bytes);
+    });
+
+    GgufFixtureOptions out_of_bounds;
+    out_of_bounds.tensor_offset = 32;
+    const auto out_of_bounds_bytes = make_gguf_fixture(out_of_bounds);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(out_of_bounds_bytes);
+    });
+
+    GgufFixtureOptions truncated_payload;
+    truncated_payload.truncate_tensor = true;
+    const auto truncated_bytes = make_gguf_fixture(truncated_payload);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(truncated_bytes);
+    });
+}
+
+void gguf_parser_distinguishes_quantized_descriptors_from_payload_support() {
+    GgufFixtureOptions quantized;
+    quantized.tensor_type = 2;
+    const auto bytes = make_gguf_fixture(quantized);
+    const auto file = ember::formats::GgufParser::parse(bytes);
+    CHECK(file.tensor("weight").type == 2);
+    CHECK(!file.tensor("weight").byte_size.has_value());
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)file.tensor_data(bytes, "weight");
+    });
+}
+
+void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
+    GgufFixtureOptions options;
+    options.include_tensor = false;
+    const auto bytes = make_gguf_fixture(options);
+    const auto file = ember::formats::GgufParser::parse(bytes);
+    CHECK(file.tensor_count == 0);
+    CHECK(file.tensors.empty());
+    CHECK(file.data_start == bytes.size());
+}
+
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 35> tests{{
+    const std::array<TestCase, 43> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -460,6 +700,14 @@ int main() {
         {"graph validates feeds", graph_rejects_missing_wrong_and_unexpected_inputs},
         {"graph builder validates node references", graph_builder_rejects_invalid_references_and_duplicate_names},
         {"graph requires outputs", graph_requires_at_least_one_output},
+        {"GGUF parser reads metadata arrays and F32 tensor", gguf_parser_reads_header_metadata_arrays_and_f32_tensor},
+        {"GGUF parser uses default alignment", gguf_parser_uses_default_alignment_when_missing},
+        {"GGUF parser rejects bad magic and version", gguf_parser_rejects_bad_magic_unsupported_version_and_truncation},
+        {"GGUF parser rejects invalid alignment and duplicates", gguf_parser_rejects_invalid_alignment_and_duplicate_metadata},
+        {"GGUF parser rejects malformed descriptors", gguf_parser_rejects_bad_dimensions_names_and_array_types},
+        {"GGUF parser validates tensor bounds", gguf_parser_checks_tensor_offsets_and_payload_bounds},
+        {"GGUF parser distinguishes quantized descriptors", gguf_parser_distinguishes_quantized_descriptors_from_payload_support},
+        {"GGUF parser accepts metadata-only files", gguf_parser_accepts_metadata_only_files_without_tensor_blob},
     }};
 
     std::size_t failures = 0;

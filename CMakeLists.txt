@@ -8,6 +8,7 @@ add_library(ember_engine STATIC
     engine/src/activation.cpp
     engine/src/elementwise.cpp
     engine/src/graph.cpp
+    engine/src/gguf.cpp
     engine/src/matmul.cpp
     engine/src/normalization.cpp
     engine/src/reduction.cpp
