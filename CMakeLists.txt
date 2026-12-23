@@ -3,6 +3,9 @@ cmake_minimum_required(VERSION 3.20)
 project(Ember VERSION 0.1.0 LANGUAGES CXX)
 
 include(CTest)
+find_package(ICU REQUIRED COMPONENTS uc)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PCRE2 REQUIRED IMPORTED_TARGET libpcre2-8)
 
 add_library(ember_engine STATIC
     engine/src/activation.cpp
@@ -14,21 +17,23 @@ add_library(ember_engine STATIC
     engine/src/reduction.cpp
     engine/src/softmax.cpp
     engine/src/tensor.cpp
+    engine/src/tokenizer.cpp
 )
 add_library(Ember::Engine ALIAS ember_engine)
 
 target_include_directories(ember_engine
     PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/engine/include>
+        $<BUILD_INTERFACE:\${CMAKE_CURRENT_SOURCE_DIR}/engine/include>
 )
 target_compile_features(ember_engine PUBLIC cxx_std_20)
 set_target_properties(ember_engine PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(ember_engine PRIVATE ICU::uc PkgConfig::PCRE2)
 
 function(ember_enable_warnings target)
     if(MSVC)
-        target_compile_options(${target} PRIVATE /W4 /permissive-)
+        target_compile_options(\${target} PRIVATE /W4 /permissive-)
     else()
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(\${target} PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 endfunction()
 
@@ -42,6 +47,14 @@ if(BUILD_TESTING)
     target_compile_features(ember_engine_tests PRIVATE cxx_std_20)
     set_target_properties(ember_engine_tests PROPERTIES CXX_EXTENSIONS OFF)
     ember_enable_warnings(ember_engine_tests)
-
     add_test(NAME ember_engine_tests COMMAND ember_engine_tests)
+
+    add_executable(ember_tokenizer_tests
+        tests/tokenizer/test_qwen2_bpe.cpp
+    )
+    target_link_libraries(ember_tokenizer_tests PRIVATE Ember::Engine)
+    target_compile_features(ember_tokenizer_tests PRIVATE cxx_std_20)
+    set_target_properties(ember_tokenizer_tests PROPERTIES CXX_EXTENSIONS OFF)
+    ember_enable_warnings(ember_tokenizer_tests)
+    add_test(NAME ember_tokenizer_tests COMMAND ember_tokenizer_tests)
 endif()
