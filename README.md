@@ -4,9 +4,10 @@ Ember is an open-source, local-first AI runtime being built around an
 **independently implemented inference engine**. It is not an Ollama frontend,
 a llama.cpp wrapper, or a rebranded third-party runtime.
 
-> **Early development:** the repository currently contains the C++20 build and
-> test foundation, an owning F32 CPU tensor, and a basic elementwise addition
-> operator. Model loading and text generation are not implemented yet.
+> **Early development:** the repository currently contains a C++20 build and
+> test foundation, an owning F32 CPU tensor, elementwise addition, and a
+> scalar 2D matrix multiplication operator. Model loading and text generation
+> are not implemented yet.
 
 ## Engineering constraints
 
@@ -44,6 +45,8 @@ For a debug build, replace Release with Debug. Set
 - Rank-zero scalar and zero-extent empty tensor semantics.
 - Bounds-checked indexed access and std::span value access.
 - **ember::ops::add:** same-shape elementwise addition without broadcasting.
+- **ember::ops::matmul:** scalar 2D matrix multiplication,
+  [M,K] × [K,N] → [M,N], with rank and inner-dimension validation.
 
 See docs/PROJECT_STATUS.md for the live checkpoint and docs/decisions/ for
 accepted architecture decisions.
