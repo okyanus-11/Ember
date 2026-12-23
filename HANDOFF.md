@@ -37,10 +37,10 @@ The long-term goal is a capable, cross-platform system for downloading, inspecti
 
 ## 3. Recommended initial technical direction
 
-These are proposed defaults, not irreversible choices. Record any change in an Architecture Decision Record (ADR) with reasoning.
+C++20 is accepted for the inference core through ADR 0001. The remaining technical choices below are current defaults, not irreversible commitments; record material changes in an Architecture Decision Record (ADR) with reasoning.
 
 ### Core engine
-- **Language:** C++20 for the inference engine and performance-critical compute code.
+- **Language:** C++20 for the inference engine and performance-critical compute code (accepted; see `docs/decisions/0001-core-language.md`).
 - **Build system:** CMake.
 - **Testing:** GoogleTest or Catch2 for C++ unit tests; Python pytest for Python-layer tests.
 - **Formatting/static checks:** clang-format, clang-tidy, and Ruff for Python.
@@ -692,7 +692,7 @@ Do not claim MVP completion until each criterion has test evidence.
 - Check `git status`, current branch, recent commits, and existing files before each work session.
 - Never force-push or discard uncommitted user changes.
 - Make focused commits with descriptive messages.
-- Keep CI green. Fix the underlying issue instead of suppressing tests.
+- Keep CI green. Fix the underlying issue instead of suppressing tests. This repository uses Git's SHA-256 object format; GitHub Actions must initialize its worktree with `git init --object-format=sha256` before fetching (see `.github/workflows/ci.yml`).
 - Add tests with each meaningful implementation.
 - Update documentation when commands, interfaces, or supported functionality change.
 - Track substantial features as GitHub issues or a clearly maintained roadmap.
@@ -725,4 +725,4 @@ Read `HANDOFF.md` completely, inspect the current repository and Git state, and 
 
 Do not stop at planning. Select the next smallest meaningful task, implement it in the repository, add tests, run the tests, fix failures, and commit coherent working changes. Keep the project status and handoff current. If a task is too large, break it down and complete the first useful increment. Be honest about blockers and never claim untested work is complete.
 
-**Immediate starting action:** inspect the empty/new repository, then establish the C++20 build and test foundation for Ember's own F32 CPU tensor core. Do not start with a GUI, model downloader, API server, or CUDA kernels. First make the smallest tensor operation compile, execute, and pass correctness tests; expand systematically from there.
+**Immediate next task:** implement a portable scalar 2D F32 matrix multiplication operator in Ember's own CPU backend. Validate rank and inner-dimension compatibility, define output shape explicitly, and add numerical tests for rectangular matrices, degenerate dimensions, and invalid shapes. Do not introduce third-party tensor or inference libraries. Continue with reductions and softmax after this operator, then proceed to computation graph construction and execution.
