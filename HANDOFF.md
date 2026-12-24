@@ -6,7 +6,7 @@
 > **Owner:** `okyanus-11`  
 > **Default branch:** `main`  
 > **Project name:** Ember  
-> **Status at handoff update (2026-12-23):** The repository has a C++20 F32 CPU tensor engine, initial operators, an eager computation graph executor, a bounds-checked little-endian GGUF v3 metadata/descriptor reader, and F32 tensor decoding. Tokenization, transformer execution, and end-to-end inference remain future work.
+> **Status at handoff update (2026-12-24):** The repository has a C++20 F32 CPU tensor engine, initial operators, an eager computation graph executor, a bounds-checked little-endian GGUF v3 metadata/descriptor reader, F32 tensor decoding, and a Qwen2 byte-level BPE tokenizer implementation. The tokenizer is present in the current HEAD but still needs build/test verification; transformer execution and end-to-end inference remain future work. An optional local browser-based Web UI is now an explicit long-term goal and is not implemented.
 
 ---
 
@@ -16,7 +16,7 @@ Build **Ember**, an open-source, local-first AI runtime and model-management pla
 
 Ember is not an Ollama frontend, an Ollama fork, a llama.cpp wrapper, or a rebranding of an existing runtime. The project must implement its own model execution stack: tensor representation and operations, computation graph, graph execution, model loading, transformer architecture implementations, tokenizer integration, sampling, memory management, and hardware compute backends.
 
-The long-term goal is a capable, cross-platform system for downloading, inspecting, configuring, and running local AI models, with a CLI, APIs, SDKs, optional GUI, and extensible backend architecture.
+The long-term goal is a capable, cross-platform system for downloading, inspecting, configuring, and running local AI models, with a CLI, a documented local HTTP API, SDKs, and an **optional browser-based Web UI built with HTML, CSS, and JavaScript**. The Web UI is a client of Ember's public API, not a separate inference implementation. It must not be required to use the engine or CLI. A desktop-native GUI remains a separate possible future feature. See [the Web UI specification](docs/WEB_UI.md).
 
 ## 2. Non-negotiable engineering rules
 
@@ -90,6 +90,7 @@ Ember/
 ├── bindings/               # C ABI / Python bindings to the native engine
 ├── python/
 │   └── ember/              # CLI, API, downloads, registry, configuration
+├── web/                    # optional static HTML/CSS/JavaScript frontend
 ├── tests/
 │   ├── engine/
 │   ├── formats/
@@ -174,6 +175,18 @@ This is a suggested starting layout. Do not create empty folders for every futur
 - Default to localhost binding.
 - Add other endpoints only when implemented and tested.
 
+### Phase 6.5 — Optional browser-based Web UI
+- Build a lightweight optional frontend using HTML, CSS, and JavaScript.
+- Serve its static assets through Ember's local HTTP service.
+- Communicate only through Ember's documented public API; do not place inference logic in the frontend.
+- Provide chat, model-library/management, generation settings, runtime/hardware monitoring, logs, and API information as corresponding backend capabilities become available.
+- Support streamed responses, cancellation, visible errors, and multiple chat sessions.
+- Keep the feature optional; CLI and engine operation must not depend on frontend assets.
+- Bind to localhost by default; require explicit secure configuration for remote access.
+- Add tests for asset serving, API integration, streaming, cancellation, and failure handling.
+- Document launch commands and configuration after CLI/API semantics are finalized.
+- See [docs/WEB_UI.md](docs/WEB_UI.md) for the feature specification.
+
 ### Phase 7 — Correctness, performance, and quantization
 - Add F16/BF16 support where appropriate.
 - Implement quantized formats incrementally, with dedicated decode and compute tests.
@@ -194,7 +207,7 @@ This is a suggested starting layout. Do not create empty folders for every futur
 - Add tested Ollama-compatible endpoints.
 - Add embeddings and other model capabilities.
 - Add Windows/macOS packaging and additional backends.
-- Consider TUI/GUI after the runtime and API are stable.
+- Implement the optional browser-based Web UI after the runtime and API are stable (see Phase 6.5). A desktop-native GUI and TUI remain separate future considerations.
 - Publish release artifacts, signed checksums, docs, examples, and benchmark methodology.
 
 ## 6. Complete long-term feature wishlist
@@ -490,7 +503,14 @@ This is a suggested starting layout. Do not create empty folders for every futur
 - Interactive model selector
 - Terminal user interface
 - Desktop graphical interface
-- Browser-based dashboard
+- Optional browser-based Web UI using HTML, CSS, and JavaScript
+- Locally served frontend backed exclusively by Ember's public API
+- Browser chat with streaming, multiple sessions, and cancellation
+- Model library, download manager, and model controls
+- Generation settings and runtime configuration
+- CPU/RAM/GPU/VRAM and inference monitoring when supported by the backend
+- Runtime logs, diagnostics, and API documentation view
+- Loopback-only default hosting with explicitly secured remote access
 - Model library interface
 - Chat interface
 - Hardware monitoring dashboard
@@ -725,4 +745,4 @@ Read `HANDOFF.md` completely, inspect the current repository and Git state, and 
 
 Do not stop at planning. Select the next smallest meaningful task, implement it in the repository, add tests, run the tests, fix failures, and commit coherent working changes. Keep the project status and handoff current. If a task is too large, break it down and complete the first useful increment. Be honest about blockers and never claim untested work is complete.
 
-**Immediate next task:** implement Ember-owned tokenizer support using GGUF tokenizer metadata. Add a validated loader for tokenizer model name, vocabulary tokens, token types, merges, and special-token IDs. Select the first tokenizer algorithm from the actual target model metadata, document that choice in an ADR, and implement tested encode/decode behavior including whitespace, byte fallback where required, special tokens, unknown tokens, malformed vocabularies, and round trips. Do not use a third-party tokenizer runtime. After tokenizer tests pass, select and document the first decoder-only architecture and build its embedding, attention, and MLP execution path using Ember's own graph and operators.
+**Immediate next task:** restore a reliable build and verify the tokenizer implementation already present in HEAD. Fix the CMake warning helper so target variables expand correctly, fix the Qwen2 tokenizer source's lambda capture and the tokenizer test's `GgufMetadataArray` namespace references, and register both test executables with CTest. Run the complete engine and tokenizer suites (57 test cases), verify GCC and Clang when available, and restore green CI. Do not begin transformer implementation until this baseline is buildable and the tokenizer tests pass. The tokenizer must remain Ember-owned; do not add a third-party tokenizer runtime. After P0 is clean, proceed to tensor/transformer milestones in dependency order.
