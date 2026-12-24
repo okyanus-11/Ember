@@ -1,9 +1,9 @@
 # Ember — Project Status
 
-**Last updated:** 2026-12-23  
+**Last updated:** 2026-12-24  
 **Repository:** https://github.com/okyanus-11/Ember  
 **Primary branch:** **main**  
-**Current state:** The C++20 CPU foundation, initial operator set, eager graph executor, GGUF v3 metadata/descriptor parser, and F32 tensor decoding are implemented. End-to-end model inference is not implemented.
+**Current state:** The C++20 CPU foundation, initial operator set, eager graph executor, GGUF v3 metadata/descriptor parser, and F32 tensor decoding are implemented. Qwen2 byte-level BPE tokenizer source and tests are present in HEAD, but the current build blockers prevent tokenizer verification. End-to-end model inference is not implemented. An optional local browser-based Web UI is documented as a future feature, not an implemented capability.
 
 ## Current checkpoint
 
@@ -24,12 +24,13 @@
 - [x] GGUF metadata arrays and tensor descriptors
 - [x] Tensor descriptor alignment, dimension, and payload-bound validation
 - [x] F32 GGUF payload decoding into Ember-owned `Tensor` storage
-- [ ] Tokenizer metadata loader and tokenizer implementation
+- [ ] Qwen2 byte-level BPE tokenizer builds and all 13 tokenizer tests pass (implementation and tests exist; current compile blockers remain)
 - [ ] First tested transformer architecture
 - [ ] KV cache and sampler
 - [ ] End-to-end CPU text generation from a real GGUF model
 - [ ] Model registry/downloader and CLI
 - [ ] API and SDKs
+- [ ] Optional browser-based Web UI (planned; depends on the stable HTTP API)
 - [ ] GPU backend
 - [ ] MVP acceptance criteria satisfied
 
@@ -100,22 +101,23 @@ GitHub Actions run [#15](https://github.com/okyanus-11/Ember/actions/runs/513874
 
 ## Known limitations
 
-- No tokenizer exists yet. GGUF metadata is parsed, but tokenization/decoding is not.
+- Qwen2 byte-level BPE tokenizer source and 13 tests are present in the current HEAD, but compilation blockers mean tokenizer behavior is not yet verified. Do not advertise tokenizer support as working until the tokenizer target builds and its tests pass.
 - No transformer architecture, embeddings layer, attention implementation, feed-forward model block, KV cache, sampler, or text-generation loop exists.
 - GGUF support is v3 little-endian metadata/descriptors plus F32 payload decode. It is not full quantized GGUF support.
 - Graph execution is eager and stores intermediate tensors; no memory planner, graph optimizer, operator fusion, or multithreading exists.
-- No SIMD specialization, GPU backend, model registry/downloader, CLI, API, SDK, or GUI exists.
+- No SIMD specialization, GPU backend, model registry/downloader, CLI, API, SDK, or browser-based Web UI exists. The optional Web UI is planned and specified in [WEB_UI.md](WEB_UI.md); it is not an MVP prerequisite.
 - Ember cannot currently load and run a real language model end to end. MVP acceptance criteria are not met.
 
 ## Next task
 
-Implement Ember-owned tokenizer support from GGUF metadata:
-1. Add a validated tokenizer metadata structure for `tokenizer.ggml.model`, tokens, token types, merges, and special-token IDs.
-2. Implement the first selected tokenizer algorithm from its actual metadata contract (byte-level BPE or SentencePiece/Unigram); record the choice and fixture source in an ADR.
-3. Add encode/decode tests for ordinary text, whitespace, byte fallback, special tokens, unknown tokens, malformed vocabulary, and round trips.
-4. Keep tokenizer code independent of third-party tokenizer runtimes.
+Restore a reliable build and verify the Qwen2 tokenizer implementation already present in HEAD:
+1. Fix the CMake warning helper's escaped target variable.
+2. Fix the tokenizer source lambda capture and namespace-qualify `GgufMetadataArray` in the tokenizer tests.
+3. Ensure both test executables are registered with CTest.
+4. Run all 44 engine tests and 13 tokenizer tests with GCC; run Clang verification when available.
+5. Fix failures, verify CI, and update this status with exact results.
 
-After a real tokenizer passes, select and document the first decoder-only architecture, then implement its embedding/attention/MLP forward path on the existing Ember graph and operators.
+Do not start transformer implementation until this baseline is clean. The optional browser-based Web UI is a later feature that depends on the HTTP API; see [WEB_UI.md](WEB_UI.md).
 
 ## Workflow notes
 
