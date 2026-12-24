@@ -1,6 +1,6 @@
 # Ember
 
-Ember is an open-source, local-first AI runtime built around an **independently implemented inference engine**. It is not an Ollama frontend, a llama.cpp wrapper, or a rebranded third-party runtime.
+Ember is an open-source, local-first AI runtime built around an **independently implemented inference engine**. It is not an Ollama frontend, a llama.cpp wrapper, or a rebranded third-party runtime. The long-term product will offer a CLI, local API, SDKs, and an **optional browser-based Web UI**.
 
 > **Early development:** Ember currently has a C++20 CPU engine foundation, F32 tensor operations, an eager computation graph executor, a GGUF v3 metadata/descriptor reader, and F32 tensor decoding. It cannot run a complete language model yet.
 
@@ -53,6 +53,11 @@ Quantized descriptors can be retained, but quantized block sizes, dequantization
 - KV cache, sampler, model runtime/session lifecycle
 - Quantized tensor decoding and optimized CPU kernels
 - CUDA/Vulkan/Metal compute backends
-- Model downloader/registry, CLI, API, SDKs, and GUI
+- Model downloader/registry, CLI, API, and SDKs
+- Optional browser-based Web UI (HTML/CSS/JavaScript; planned, not implemented)
+
+## Optional browser interface
+
+An optional local Web UI is a planned product goal. It will use HTML, CSS, and JavaScript, be served by Ember's local HTTP service, and communicate through Ember's public API. It will not contain inference logic and will not be required for CLI or engine use. Planned capabilities include browser chat, model management, generation settings, runtime/hardware monitoring, and logs. It is not implemented and is not an MVP prerequisite. See [the Web UI specification](docs/WEB_UI.md).
 
 See [PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for the implementation checkpoint and [HANDOFF.md](HANDOFF.md) for the development constraints and next task.
