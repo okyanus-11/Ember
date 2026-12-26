@@ -4,6 +4,7 @@
 #include "ember/ops/attention.hpp"
 #include "ember/ops/linear.hpp"
 #include "ember/architectures/qwen2/mlp.hpp"
+#include "ember/architectures/qwen2/decoder_layer.hpp"
 #include "ember/ops/elementwise.hpp"
 #include "ember/ops/matmul.hpp"
 #include "ember/ops/normalization.hpp"
@@ -440,6 +441,111 @@ void rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values() {
 
 
 
+
+
+ember::architectures::qwen2::DecoderLayerWeights make_identity_qwen2_decoder_weights() {
+    const ember::Tensor identity(ember::Shape{2, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::Tensor norm(ember::Shape{2}, std::vector<float>{1.0F, 1.0F});
+    const ember::architectures::qwen2::ProjectionWeights projection{identity, std::nullopt};
+    return ember::architectures::qwen2::DecoderLayerWeights{
+        norm,
+        projection,
+        projection,
+        projection,
+        projection,
+        norm,
+        ember::architectures::qwen2::MlpWeights{identity, identity, identity}
+    };
+}
+
+void qwen2_decoder_layer_matches_single_token_reference() {
+    const ember::architectures::qwen2::DecoderLayerConfig config{
+        2, 1, 1, 10000.0, 1.0e-6F};
+    const auto weights = make_identity_qwen2_decoder_weights();
+    const ember::Tensor input(ember::Shape{1, 2}, std::vector<float>{1.0F, 2.0F});
+    const ember::Tensor output = ember::architectures::qwen2::decoder_layer(input, config, weights);
+    CHECK(output.shape() == input.shape());
+
+    const double epsilon = static_cast<double>(config.rms_norm_epsilon);
+    const double initial_scale = 1.0 / std::sqrt(2.5 + epsilon);
+    const double residual_zero = 1.0 + initial_scale;
+    const double residual_one = 2.0 + 2.0 * initial_scale;
+    const double post_mean_square =
+        (residual_zero * residual_zero + residual_one * residual_one) / 2.0;
+    const double post_scale = 1.0 / std::sqrt(post_mean_square + epsilon);
+    const double normalized_zero = residual_zero * post_scale;
+    const double normalized_one = residual_one * post_scale;
+    const double expected_zero = residual_zero
+        + normalized_zero * normalized_zero / (1.0 + std::exp(-normalized_zero));
+    const double expected_one = residual_one
+        + normalized_one * normalized_one / (1.0 + std::exp(-normalized_one));
+    check_near(output.at(0), static_cast<float>(expected_zero));
+    check_near(output.at(1), static_cast<float>(expected_one));
+}
+
+void qwen2_decoder_layer_does_not_leak_future_tokens() {
+    const ember::architectures::qwen2::DecoderLayerConfig config{
+        2, 1, 1, 10000.0, 1.0e-6F};
+    const auto weights = make_identity_qwen2_decoder_weights();
+    const ember::Tensor first(ember::Shape{2, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::Tensor changed_future(ember::Shape{2, 2},
+        std::vector<float>{1.0F, 0.0F, 8.0F, -3.0F});
+    const ember::Tensor first_output =
+        ember::architectures::qwen2::decoder_layer(first, config, weights);
+    const ember::Tensor changed_output =
+        ember::architectures::qwen2::decoder_layer(changed_future, config, weights);
+    check_near(first_output.at(0), changed_output.at(0));
+    check_near(first_output.at(1), changed_output.at(1));
+    CHECK(std::fabs(first_output.at(2) - changed_output.at(2)) > 1.0e-4F
+        || std::fabs(first_output.at(3) - changed_output.at(3)) > 1.0e-4F);
+}
+
+void qwen2_decoder_layer_preserves_empty_sequences() {
+    const ember::architectures::qwen2::DecoderLayerConfig config{
+        2, 1, 1, 10000.0, 1.0e-6F};
+    const auto weights = make_identity_qwen2_decoder_weights();
+    const ember::Tensor input(ember::Shape{0, 2});
+    const ember::Tensor output = ember::architectures::qwen2::decoder_layer(input, config, weights);
+    CHECK(output.shape() == input.shape());
+    CHECK(output.empty());
+}
+
+void qwen2_decoder_layer_rejects_incompatible_configs_and_weights() {
+    const auto weights = make_identity_qwen2_decoder_weights();
+    const ember::Tensor input(ember::Shape{1, 2}, std::vector<float>{1.0F, 2.0F});
+    const ember::architectures::qwen2::DecoderLayerConfig odd_head_dim{
+        2, 2, 1, 10000.0, 1.0e-6F};
+    const ember::architectures::qwen2::DecoderLayerConfig invalid_query_divisibility{
+        2, 3, 1, 10000.0, 1.0e-6F};
+    const ember::architectures::qwen2::DecoderLayerConfig invalid_kv_grouping{
+        2, 1, 2, 10000.0, 1.0e-6F};
+    const ember::architectures::qwen2::DecoderLayerConfig invalid_theta{
+        2, 1, 1, 0.0, 1.0e-6F};
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::decoder_layer(input, odd_head_dim, weights);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::decoder_layer(input, invalid_query_divisibility, weights);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::decoder_layer(input, invalid_kv_grouping, weights);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::decoder_layer(input, invalid_theta, weights);
+    });
+    auto wrong_projection = weights;
+    wrong_projection.query_projection.weight = ember::Tensor(ember::Shape{1, 2});
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::decoder_layer(input, {2, 1, 1, 10000.0, 1.0e-6F}, wrong_projection);
+    });
+    auto wrong_norm = weights;
+    wrong_norm.input_layer_norm_weight = ember::Tensor(ember::Shape{1}, std::vector<float>{1.0F});
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::decoder_layer(input, {2, 1, 1, 10000.0, 1.0e-6F}, wrong_norm);
+    });
+}
 
 void qwen2_mlp_composes_gate_up_swiglu_and_down_projections() {
     const ember::Tensor input(ember::Shape{1, 2}, std::vector<float>{1.0F, 2.0F});
@@ -1060,7 +1166,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 67> tests{{
+    const std::array<TestCase, 71> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -1105,6 +1211,11 @@ int main() {
         {"causal attention preserves empty query sequences", causal_attention_preserves_empty_query_sequences},
         {"causal attention rejects invalid inputs", causal_attention_rejects_invalid_shapes_heads_positions_and_values},
 
+
+        {"Qwen2 decoder layer matches single-token reference", qwen2_decoder_layer_matches_single_token_reference},
+        {"Qwen2 decoder layer does not leak future tokens", qwen2_decoder_layer_does_not_leak_future_tokens},
+        {"Qwen2 decoder layer preserves empty sequences", qwen2_decoder_layer_preserves_empty_sequences},
+        {"Qwen2 decoder layer rejects incompatible configs and weights", qwen2_decoder_layer_rejects_incompatible_configs_and_weights},
         {"Qwen2 MLP composes gate up SwiGLU and down projections", qwen2_mlp_composes_gate_up_swiglu_and_down_projections},
         {"Qwen2 MLP supports projection biases", qwen2_mlp_supports_projection_biases},
         {"Qwen2 MLP supports empty sequences", qwen2_mlp_supports_empty_sequence_batches},
