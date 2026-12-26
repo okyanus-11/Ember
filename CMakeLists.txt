@@ -23,7 +23,7 @@ add_library(Ember::Engine ALIAS ember_engine)
 
 target_include_directories(ember_engine
     PUBLIC
-        $<BUILD_INTERFACE:\${CMAKE_CURRENT_SOURCE_DIR}/engine/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/engine/include>
 )
 target_compile_features(ember_engine PUBLIC cxx_std_20)
 set_target_properties(ember_engine PROPERTIES CXX_EXTENSIONS OFF)
@@ -31,9 +31,9 @@ target_link_libraries(ember_engine PRIVATE ICU::uc PkgConfig::PCRE2)
 
 function(ember_enable_warnings target)
     if(MSVC)
-        target_compile_options(\${target} PRIVATE /W4 /permissive-)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
     else()
-        target_compile_options(\${target} PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 endfunction()
 

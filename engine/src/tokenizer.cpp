@@ -64,7 +64,7 @@ constexpr std::string_view kQwen2Pattern =
     const auto found = file.metadata.find(std::string(key));
     if (found == file.metadata.end()) return std::nullopt;
     std::optional<std::uint64_t> wide;
-    std::visit([&wide](const auto& value) {
+    std::visit([&wide, key](const auto& value) {
         using T = std::decay_t<decltype(value)>;
         if constexpr (std::is_same_v<T, std::uint32_t>) {
             wide = value;

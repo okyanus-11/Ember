@@ -186,15 +186,15 @@ void rejects_unsupported_or_malformed_tokenizer_metadata() {
     });
 
     auto malformed_merge = make_qwen2_fixture();
-    malformed_merge.metadata["tokenizer.ggml.merges"] = GgufMetadataArray{
-        GgufMetadataType::String, {std::string("missing-separator")}};
+    malformed_merge.metadata["tokenizer.ggml.merges"] = ember::formats::GgufMetadataArray{
+        ember::formats::GgufMetadataType::String, {std::string("missing-separator")}};
     expect_throws<ember::tokenizer::TokenizerError>([&] {
         (void)ember::tokenizer::Qwen2BpeTokenizer::from_gguf(malformed_merge);
     });
 
     auto bad_type_length = make_qwen2_fixture();
-    bad_type_length.metadata["tokenizer.ggml.token_type"] = GgufMetadataArray{
-        GgufMetadataType::Int32, {std::int32_t{1}}};
+    bad_type_length.metadata["tokenizer.ggml.token_type"] = ember::formats::GgufMetadataArray{
+        ember::formats::GgufMetadataType::Int32, {std::int32_t{1}}};
     expect_throws<ember::tokenizer::TokenizerError>([&] {
         (void)ember::tokenizer::Qwen2BpeTokenizer::from_gguf(bad_type_length);
     });
