@@ -43,7 +43,8 @@ std::string generate_greedy_text(
     const LoadedCheckpoint& checkpoint,
     const std::size_t max_new_tokens,
     const std::optional<std::uint32_t> eos_token_id) {
-    const std::vector<std::uint32_t> prompt_ids = checkpoint.tokenizer.encode(prompt);
+    const std::vector<std::uint32_t> prompt_ids = checkpoint.tokenizer.encode(
+        prompt, tokenizer::EncodeOptions{true, false});
     if (prompt_ids.empty()) {
         throw std::invalid_argument("Qwen2 text generation prompt produced no tokens");
     }
