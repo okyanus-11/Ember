@@ -33,4 +33,25 @@ struct ModelWeights final {
     const ModelConfig& config,
     const ModelWeights& weights);
 
+/// Persistent per-layer key/value state for one autoregressive sequence.
+/// A cache is tied to the model configuration/weights that created it.
+struct KvCache final {
+    std::vector<LayerKvCache> layers;
+    std::size_t next_position{0};
+
+    void clear() noexcept {
+        layers.clear();
+        next_position = 0;
+    }
+};
+
+/// Consume one token and return [1, vocabulary_size] logits for the next token.
+/// Cache updates are committed only after every decoder layer and the logits
+/// projection complete successfully.
+[[nodiscard]] Tensor forward_token_logits(
+    std::uint32_t token_id,
+    const ModelConfig& config,
+    const ModelWeights& weights,
+    KvCache& cache);
+
 }  // namespace ember::architectures::qwen2
