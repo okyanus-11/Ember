@@ -5,7 +5,9 @@
 #include "ember/ops/linear.hpp"
 #include "ember/architectures/qwen2/mlp.hpp"
 #include "ember/architectures/qwen2/decoder_layer.hpp"
+#include "ember/architectures/qwen2/lm_head.hpp"
 #include "ember/ops/elementwise.hpp"
+#include "ember/ops/embedding.hpp"
 #include "ember/ops/matmul.hpp"
 #include "ember/ops/normalization.hpp"
 #include "ember/ops/reduction.hpp"
@@ -442,6 +444,112 @@ void rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values() {
 
 
 
+
+
+void embedding_lookup_copies_requested_vocabulary_rows_in_order() {
+    const ember::Tensor embeddings(ember::Shape{3, 2},
+        std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F});
+    const std::array<std::uint32_t, 3> ids{2, 0, 2};
+    const ember::Tensor output = ember::ops::embedding_lookup(embeddings, ids);
+    CHECK(output.shape() == ember::Shape({3, 2}));
+    CHECK(output.values()[0] == 5.0F);
+    CHECK(output.values()[1] == 6.0F);
+    CHECK(output.values()[2] == 1.0F);
+    CHECK(output.values()[3] == 2.0F);
+    CHECK(output.values()[4] == 5.0F);
+    CHECK(output.values()[5] == 6.0F);
+    CHECK(embeddings.at(0) == 1.0F);
+}
+
+void embedding_lookup_supports_empty_sequences_and_single_tokens() {
+    const ember::Tensor embeddings(ember::Shape{2, 3},
+        std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F});
+    const std::array<std::uint32_t, 0> empty_ids{};
+    const ember::Tensor empty = ember::ops::embedding_lookup(embeddings, empty_ids);
+    CHECK(empty.shape() == ember::Shape({0, 3}));
+    CHECK(empty.empty());
+    const std::array<std::uint32_t, 1> single_id{1};
+    const ember::Tensor single = ember::ops::embedding_lookup(embeddings, single_id);
+    CHECK(single.shape() == ember::Shape({1, 3}));
+    CHECK(single.at(0) == 4.0F);
+    CHECK(single.at(2) == 6.0F);
+}
+
+void embedding_lookup_rejects_invalid_matrices_and_token_ids() {
+    const ember::Tensor valid(ember::Shape{2, 2}, std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F});
+    const ember::Tensor rank_one(ember::Shape{2}, std::vector<float>{1.0F, 2.0F});
+    const ember::Tensor no_vocabulary(ember::Shape{0, 2});
+    const ember::Tensor no_features(ember::Shape{2, 0});
+    const std::array<std::uint32_t, 1> out_of_range{2};
+    const std::array<std::uint32_t, 1> huge_id{std::numeric_limits<std::uint32_t>::max()};
+    const std::array<std::uint32_t, 0> empty_ids{};
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::embedding_lookup(rank_one, empty_ids);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::embedding_lookup(no_vocabulary, empty_ids);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::embedding_lookup(no_features, empty_ids);
+    });
+    expect_throws<std::out_of_range>([&] {
+        (void)ember::ops::embedding_lookup(valid, out_of_range);
+    });
+    expect_throws<std::out_of_range>([&] {
+        (void)ember::ops::embedding_lookup(valid, huge_id);
+    });
+}
+
+void qwen2_lm_head_applies_final_rms_norm_and_projects_vocabulary_logits() {
+    const ember::Tensor hidden(ember::Shape{1, 2}, std::vector<float>{1.0F, 2.0F});
+    const ember::Tensor norm(ember::Shape{2}, std::vector<float>{1.0F, 1.0F});
+    const ember::Tensor output_weight(ember::Shape{3, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F, 1.0F, 1.0F});
+    constexpr float epsilon = 1.0e-6F;
+    const ember::Tensor logits = ember::architectures::qwen2::project_logits(
+        hidden, norm, output_weight, epsilon);
+    CHECK(logits.shape() == ember::Shape({1, 3}));
+    const double inverse_rms = 1.0 / std::sqrt(2.5 + static_cast<double>(epsilon));
+    check_near(logits.at(0), static_cast<float>(inverse_rms));
+    check_near(logits.at(1), static_cast<float>(2.0 * inverse_rms));
+    check_near(logits.at(2), static_cast<float>(3.0 * inverse_rms));
+}
+
+void qwen2_lm_head_supports_empty_sequences_and_tied_embeddings() {
+    const ember::Tensor hidden(ember::Shape{0, 2});
+    const ember::Tensor embedding_and_head(ember::Shape{3, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F, 1.0F, 1.0F});
+    const ember::Tensor norm(ember::Shape{2}, std::vector<float>{1.0F, 1.0F});
+    const ember::Tensor logits = ember::architectures::qwen2::project_logits(
+        hidden, norm, embedding_and_head, 1.0e-6F);
+    CHECK(logits.shape() == ember::Shape({0, 3}));
+    CHECK(logits.empty());
+}
+
+void qwen2_lm_head_rejects_incompatible_hidden_norm_and_projection_shapes() {
+    const ember::Tensor hidden(ember::Shape{1, 2}, std::vector<float>{1.0F, 2.0F});
+    const ember::Tensor rank_one(ember::Shape{2}, std::vector<float>{1.0F, 2.0F});
+    const ember::Tensor good_norm(ember::Shape{2}, std::vector<float>{1.0F, 1.0F});
+    const ember::Tensor wrong_norm(ember::Shape{1}, std::vector<float>{1.0F});
+    const ember::Tensor wrong_head(ember::Shape{3, 1});
+    const ember::Tensor no_vocab(ember::Shape{0, 2});
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::project_logits(rank_one, good_norm, wrong_head, 1.0e-6F);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::project_logits(hidden, wrong_norm, wrong_head, 1.0e-6F);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::project_logits(hidden, good_norm, wrong_head, 1.0e-6F);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::project_logits(hidden, good_norm, no_vocab, 1.0e-6F);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::project_logits(hidden, good_norm,
+            ember::Tensor(ember::Shape{2, 2}), 0.0F);
+    });
+}
 
 ember::architectures::qwen2::DecoderLayerWeights make_identity_qwen2_decoder_weights() {
     const ember::Tensor identity(ember::Shape{2, 2},
@@ -1166,7 +1274,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 71> tests{{
+    const std::array<TestCase, 77> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -1212,6 +1320,13 @@ int main() {
         {"causal attention rejects invalid inputs", causal_attention_rejects_invalid_shapes_heads_positions_and_values},
 
 
+
+        {"embedding lookup copies vocabulary rows in order", embedding_lookup_copies_requested_vocabulary_rows_in_order},
+        {"embedding lookup supports empty and single-token sequences", embedding_lookup_supports_empty_sequences_and_single_tokens},
+        {"embedding lookup rejects invalid matrices and token IDs", embedding_lookup_rejects_invalid_matrices_and_token_ids},
+        {"Qwen2 LM head applies final RMSNorm and projects logits", qwen2_lm_head_applies_final_rms_norm_and_projects_vocabulary_logits},
+        {"Qwen2 LM head supports empty sequences and tied embeddings", qwen2_lm_head_supports_empty_sequences_and_tied_embeddings},
+        {"Qwen2 LM head rejects incompatible shapes", qwen2_lm_head_rejects_incompatible_hidden_norm_and_projection_shapes},
         {"Qwen2 decoder layer matches single-token reference", qwen2_decoder_layer_matches_single_token_reference},
         {"Qwen2 decoder layer does not leak future tokens", qwen2_decoder_layer_does_not_leak_future_tokens},
         {"Qwen2 decoder layer preserves empty sequences", qwen2_decoder_layer_preserves_empty_sequences},

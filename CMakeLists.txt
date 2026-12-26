@@ -11,6 +11,7 @@ add_library(ember_engine STATIC
     engine/src/activation.cpp
     engine/src/attention.cpp
     engine/src/elementwise.cpp
+    engine/src/embedding.cpp
     engine/src/linear.cpp
     engine/src/graph.cpp
     engine/src/gguf.cpp
@@ -19,6 +20,7 @@ add_library(ember_engine STATIC
     engine/src/reduction.cpp
     engine/src/qwen2_mlp.cpp
     engine/src/qwen2_decoder_layer.cpp
+    engine/src/qwen2_lm_head.cpp
     engine/src/rope.cpp
     engine/src/softmax.cpp
     engine/src/tensor.cpp
