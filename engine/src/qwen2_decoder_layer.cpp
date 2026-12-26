@@ -92,6 +92,33 @@ void validate_mlp_weights(const MlpWeights& weights, const std::size_t hidden_si
 
 }  // namespace
 
+void validate_decoder_layer(
+    const DecoderLayerConfig& config,
+    const DecoderLayerWeights& weights) {
+        if (config.attention_heads == 0 || config.key_value_heads == 0
+            || config.hidden_size % config.attention_heads != 0
+            || config.attention_heads % config.key_value_heads != 0) {
+            throw std::invalid_argument("Qwen2 decoder attention head counts are incompatible");
+        }
+        const std::size_t head_dimension = config.hidden_size / config.attention_heads;
+        if (head_dimension == 0 || head_dimension % 2 != 0) {
+            throw std::invalid_argument("Qwen2 decoder head dimension must be nonzero and even");
+        }
+        if (!std::isfinite(config.rope_theta) || config.rope_theta <= 0.0
+            || !std::isfinite(config.rms_norm_epsilon) || config.rms_norm_epsilon <= 0.0F) {
+            throw std::invalid_argument("Qwen2 decoder RoPE theta and RMSNorm epsilon must be finite and positive");
+        }
+    
+        validate_norm_weight(weights.input_layer_norm_weight, config.hidden_size, "input");
+        validate_norm_weight(weights.post_attention_layer_norm_weight, config.hidden_size, "post-attention");
+        const std::size_t kv_features = config.key_value_heads * head_dimension;
+        validate_projection(weights.query_projection, config.hidden_size, config.hidden_size, "query");
+        validate_projection(weights.key_projection, config.hidden_size, kv_features, "key");
+        validate_projection(weights.value_projection, config.hidden_size, kv_features, "value");
+        validate_projection(weights.output_projection, config.hidden_size, config.hidden_size, "output");
+        validate_mlp_weights(weights.mlp, config.hidden_size);
+}
+
 Tensor decoder_layer(
     const Tensor& hidden_states,
     const DecoderLayerConfig& config,
@@ -102,28 +129,7 @@ Tensor decoder_layer(
     if (config.hidden_size == 0 || hidden_states.shape()[1] != config.hidden_size) {
         throw std::invalid_argument("Qwen2 decoder input hidden size does not match its configuration");
     }
-    if (config.attention_heads == 0 || config.key_value_heads == 0
-        || config.hidden_size % config.attention_heads != 0
-        || config.attention_heads % config.key_value_heads != 0) {
-        throw std::invalid_argument("Qwen2 decoder attention head counts are incompatible");
-    }
-    const std::size_t head_dimension = config.hidden_size / config.attention_heads;
-    if (head_dimension == 0 || head_dimension % 2 != 0) {
-        throw std::invalid_argument("Qwen2 decoder head dimension must be nonzero and even");
-    }
-    if (!std::isfinite(config.rope_theta) || config.rope_theta <= 0.0
-        || !std::isfinite(config.rms_norm_epsilon) || config.rms_norm_epsilon <= 0.0F) {
-        throw std::invalid_argument("Qwen2 decoder RoPE theta and RMSNorm epsilon must be finite and positive");
-    }
-
-    validate_norm_weight(weights.input_layer_norm_weight, config.hidden_size, "input");
-    validate_norm_weight(weights.post_attention_layer_norm_weight, config.hidden_size, "post-attention");
-    const std::size_t kv_features = config.key_value_heads * head_dimension;
-    validate_projection(weights.query_projection, config.hidden_size, config.hidden_size, "query");
-    validate_projection(weights.key_projection, config.hidden_size, kv_features, "key");
-    validate_projection(weights.value_projection, config.hidden_size, kv_features, "value");
-    validate_projection(weights.output_projection, config.hidden_size, config.hidden_size, "output");
-    validate_mlp_weights(weights.mlp, config.hidden_size);
+    validate_decoder_layer(config, weights);
 
     const Tensor normalized = ops::rms_norm_last_dim(
         hidden_states, weights.input_layer_norm_weight, config.rms_norm_epsilon);

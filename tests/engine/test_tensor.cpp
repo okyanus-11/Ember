@@ -6,6 +6,7 @@
 #include "ember/architectures/qwen2/mlp.hpp"
 #include "ember/architectures/qwen2/decoder_layer.hpp"
 #include "ember/architectures/qwen2/lm_head.hpp"
+#include "ember/architectures/qwen2/model.hpp"
 #include "ember/ops/elementwise.hpp"
 #include "ember/ops/embedding.hpp"
 #include "ember/ops/matmul.hpp"
@@ -445,6 +446,97 @@ void rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values() {
 
 
 
+
+
+void qwen2_model_forward_runs_embedding_decoder_and_tied_logits() {
+    const auto layer_weights = make_identity_qwen2_decoder_weights();
+    const ember::Tensor embeddings(ember::Shape{3, 2},
+        std::vector<float>{0.25F, -0.5F, 1.0F, 2.0F, -1.0F, 0.5F});
+    const ember::Tensor final_norm(ember::Shape{2}, std::vector<float>{1.0F, 1.0F});
+    const ember::architectures::qwen2::ModelConfig config{{2, 1, 1, 10000.0, 1.0e-6F}, 1};
+    const ember::architectures::qwen2::ModelWeights weights{
+        embeddings, {layer_weights}, final_norm, std::nullopt};
+    const std::array<std::uint32_t, 2> ids{1, 2};
+    const ember::Tensor actual = ember::architectures::qwen2::forward_logits(ids, config, weights);
+
+    ember::Tensor expected = ember::ops::embedding_lookup(embeddings, ids);
+    expected = ember::architectures::qwen2::decoder_layer(expected, config.decoder_layer, layer_weights);
+    expected = ember::architectures::qwen2::project_logits(
+        expected, final_norm, embeddings, config.decoder_layer.rms_norm_epsilon);
+    CHECK(actual.shape() == ember::Shape({2, 3}));
+    for (std::size_t i = 0; i < actual.size(); ++i) check_near(actual.at(i), expected.at(i));
+}
+
+void qwen2_model_forward_runs_multiple_decoder_layers_in_order() {
+    const auto first_layer = make_identity_qwen2_decoder_weights();
+    const auto second_layer = make_identity_qwen2_decoder_weights();
+    const ember::Tensor embeddings(ember::Shape{2, 2},
+        std::vector<float>{1.0F, 2.0F, 0.5F, -1.0F});
+    const ember::Tensor final_norm(ember::Shape{2}, std::vector<float>{1.0F, 1.0F});
+    const ember::Tensor untied_head(ember::Shape{2, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::architectures::qwen2::ModelConfig config{{2, 1, 1, 10000.0, 1.0e-6F}, 2};
+    const ember::architectures::qwen2::ModelWeights weights{
+        embeddings, {first_layer, second_layer}, final_norm, untied_head};
+    const std::array<std::uint32_t, 1> ids{0};
+    const ember::Tensor actual = ember::architectures::qwen2::forward_logits(ids, config, weights);
+
+    ember::Tensor expected = ember::ops::embedding_lookup(embeddings, ids);
+    expected = ember::architectures::qwen2::decoder_layer(expected, config.decoder_layer, first_layer);
+    expected = ember::architectures::qwen2::decoder_layer(expected, config.decoder_layer, second_layer);
+    expected = ember::architectures::qwen2::project_logits(
+        expected, final_norm, untied_head, config.decoder_layer.rms_norm_epsilon);
+    CHECK(actual.shape() == ember::Shape({1, 2}));
+    check_near(actual.at(0), expected.at(0));
+    check_near(actual.at(1), expected.at(1));
+}
+
+void qwen2_model_forward_supports_empty_sequences() {
+    const auto layer_weights = make_identity_qwen2_decoder_weights();
+    const ember::Tensor embeddings(ember::Shape{3, 2});
+    const ember::Tensor final_norm(ember::Shape{2}, std::vector<float>{1.0F, 1.0F});
+    const ember::architectures::qwen2::ModelConfig config{{2, 1, 1, 10000.0, 1.0e-6F}, 1};
+    const ember::architectures::qwen2::ModelWeights weights{
+        embeddings, {layer_weights}, final_norm, std::nullopt};
+    const std::array<std::uint32_t, 0> ids{};
+    const ember::Tensor logits = ember::architectures::qwen2::forward_logits(ids, config, weights);
+    CHECK(logits.shape() == ember::Shape({0, 3}));
+    CHECK(logits.empty());
+}
+
+void qwen2_model_forward_rejects_invalid_ids_layers_and_shapes() {
+    const auto layer_weights = make_identity_qwen2_decoder_weights();
+    const ember::Tensor embeddings(ember::Shape{3, 2},
+        std::vector<float>{0.25F, -0.5F, 1.0F, 2.0F, -1.0F, 0.5F});
+    const ember::Tensor final_norm(ember::Shape{2}, std::vector<float>{1.0F, 1.0F});
+    const ember::architectures::qwen2::ModelConfig config{{2, 1, 1, 10000.0, 1.0e-6F}, 1};
+    const ember::architectures::qwen2::ModelWeights weights{
+        embeddings, {layer_weights}, final_norm, std::nullopt};
+    const std::array<std::uint32_t, 1> bad_id{3};
+    const std::array<std::uint32_t, 1> valid_id{0};
+    expect_throws<std::out_of_range>([&] {
+        (void)ember::architectures::qwen2::forward_logits(bad_id, config, weights);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::forward_logits(
+            valid_id, {{2, 1, 1, 10000.0, 1.0e-6F}, 2}, weights);
+    });
+    auto bad_output_head = weights;
+    bad_output_head.lm_head_weight = ember::Tensor(ember::Shape{2, 2});
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::forward_logits(valid_id, config, bad_output_head);
+    });
+    auto bad_norm = weights;
+    bad_norm.final_norm_weight = ember::Tensor(ember::Shape{1});
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::forward_logits(valid_id, config, bad_norm);
+    });
+    auto bad_layer = weights;
+    bad_layer.decoder_layers[0].query_projection.weight = ember::Tensor(ember::Shape{1, 2});
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::architectures::qwen2::forward_logits(valid_id, config, bad_layer);
+    });
+}
 
 void embedding_lookup_copies_requested_vocabulary_rows_in_order() {
     const ember::Tensor embeddings(ember::Shape{3, 2},
@@ -1274,7 +1366,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 77> tests{{
+    const std::array<TestCase, 81> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -1321,6 +1413,11 @@ int main() {
 
 
 
+
+        {"Qwen2 model forward runs embedding decoder and tied logits", qwen2_model_forward_runs_embedding_decoder_and_tied_logits},
+        {"Qwen2 model forward runs multiple decoder layers", qwen2_model_forward_runs_multiple_decoder_layers_in_order},
+        {"Qwen2 model forward supports empty sequences", qwen2_model_forward_supports_empty_sequences},
+        {"Qwen2 model forward rejects invalid inputs", qwen2_model_forward_rejects_invalid_ids_layers_and_shapes},
         {"embedding lookup copies vocabulary rows in order", embedding_lookup_copies_requested_vocabulary_rows_in_order},
         {"embedding lookup supports empty and single-token sequences", embedding_lookup_supports_empty_sequences_and_single_tokens},
         {"embedding lookup rejects invalid matrices and token IDs", embedding_lookup_rejects_invalid_matrices_and_token_ids},

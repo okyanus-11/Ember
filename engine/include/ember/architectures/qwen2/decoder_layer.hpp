@@ -37,6 +37,12 @@ struct DecoderLayerWeights final {
 /// pre-attention RMSNorm, Q/K/V projections, RoPE, causal GQA, attention
 /// output projection and residual, post-attention RMSNorm, gated MLP and
 /// residual. It does not implement a persistent KV cache or decode sessions.
+/// Validate the configuration and all projection, normalization, and MLP weights
+/// without running a forward pass. Used by the model wrapper for preflight checks.
+void validate_decoder_layer(
+    const DecoderLayerConfig& config,
+    const DecoderLayerWeights& weights);
+
 [[nodiscard]] Tensor decoder_layer(
     const Tensor& hidden_states,
     const DecoderLayerConfig& config,
