@@ -2,7 +2,7 @@
 
 Ember is an open-source, local-first AI runtime built around an **independently implemented inference engine**. It is not an Ollama frontend, a llama.cpp wrapper, or a rebranded third-party runtime. The long-term product will offer a CLI, local API, SDKs, and an **optional browser-based Web UI**.
 
-> **Early development:** Ember has a C++20 CPU engine, a tested Qwen2 tokenizer, GGUF v3 parsing with F32/F16/BF16 and Q4_0-to-F32 tensor conversion, and a synthetic-weight Qwen2 prefill forward path that returns logits. A Qwen2 GGUF loader maps supported tensors into Ember-owned weights. Incremental decoding, a per-layer KV cache, greedy sampling, and token-ID generation are implemented and tested with synthetic weights/files. A combined checkpoint API now loads the model and tokenizer from one GGUF parse, and tokenizer-aware greedy text generation is implemented. A published checkpoint has not yet been validated.
+> **Early development:** Ember has a C++20 CPU engine, a tested Qwen2 tokenizer, GGUF v3 parsing with F32/F16/BF16 and Q4_0-to-F32 tensor conversion, and a synthetic-weight Qwen2 prefill forward path that returns logits. A Qwen2 GGUF loader maps supported tensors into Ember-owned weights. Incremental decoding, a per-layer KV cache, greedy sampling, and token-ID generation are implemented and tested with synthetic weights/files. A combined checkpoint API now loads the model and tokenizer from one GGUF parse, and tokenizer-aware greedy text generation is implemented. A published checkpoint has not yet been validated. A minimal native CLI now supports model inspection and greedy prompt completion.
 
 ## Engineering constraints
 
@@ -42,6 +42,17 @@ ctest --test-dir build --output-on-failure
 
 For a debug build, replace Release with Debug. Set `-DBUILD_TESTING=OFF` to omit the test executable.
 
+## CLI
+
+The native `ember` executable currently provides experimental Qwen2 checkpoint inspection and raw-prompt greedy completion:
+
+~~~sh
+./build/ember inspect /path/to/model.gguf
+./build/ember run /path/to/model.gguf "Write a short greeting." --max-new-tokens 64
+~~~
+
+The CLI loads the complete model and tokenizer into memory. Real published-checkpoint compatibility has not yet been verified, and the current run command does not apply an instruction/chat template automatically.
+
 ## Current engine
 
 - **`ember::Tensor`:** owning, contiguous, row-major F32 storage with checked shapes, scalar/empty tensor semantics, bounds-checked indexing, and `std::span` access.
@@ -62,7 +73,8 @@ For a debug build, replace Release with Debug. Set `-DBUILD_TESTING=OFF` to omit
 - **Tokenizer:** Ember-owned GPT-2 byte-level BPE with the Qwen2 pre-tokenizer, tested against synthetic GGUF metadata fixtures.
 - **Computation graph:** topologically ordered nodes for inputs, constants, existing tensor operators, and multiple outputs, executed through Ember's CPU kernels.
 - **GGUF v3 parser:** little-endian header, typed metadata and arrays, tensor descriptors, alignment, and bounds validation.
-- **GGUF tensor conversion:** validated F32, IEEE F16, BF16, and Q4_0 payloads decode to Ember-owned F32 tensors with shape, row-alignment, and payload-size checks.\n- **Qwen2 GGUF loader:** validates Qwen2 architecture metadata and all required tensor descriptors, maps embeddings/attention/MLP/norm weights, handles tied or separate output heads, and preflights shapes before decoding weights. Synthetic fixture tests exercise loading and a forward pass.
+- **GGUF tensor conversion:** validated F32, IEEE F16, BF16, and Q4_0 payloads decode to Ember-owned F32 tensors with shape, row-alignment, and payload-size checks.
+- **Qwen2 GGUF loader:** validates Qwen2 architecture metadata and all required tensor descriptors, maps embeddings/attention/MLP/norm weights, handles tied or separate output heads, and preflights shapes before decoding weights. Synthetic fixture tests exercise loading and a forward pass.
 - **Incremental Qwen2 decoding:** one-token forward passes append per-layer K/V tensors, use absolute RoPE positions, and attend over cached prefixes. Cache updates are transactional.
 - **Greedy generation:** deterministic argmax sampling, lowest-ID tie breaking, finite-logit validation, and optional EOS stopping. The combined checkpoint API connects tokenizer encoding, cached generation, and decoded output text.
 
@@ -75,17 +87,17 @@ Other quantized block formats and sharded files are not supported. The Qwen2 loa
 ## Not implemented yet
 
 - Other tokenizer families such as SentencePiece/Unigram, Llama, and WordPiece
-- Tokenizer-aware text generation and end-to-end validation with a published GGUF checkpoint
-- Persistent KV cache, sampler, model runtime/session lifecycle
+- End-to-end validation with a published GGUF checkpoint
+- Model registry/downloader, model lifecycle management, and persistent multi-session runtime
 - Additional quantized formats beyond Q4_0 and optimized CPU kernels
 - CUDA/Vulkan/Metal compute backends
-- Model downloader/registry, CLI, API, and SDKs
+- Model downloader/registry, API, and SDKs
 - Optional browser-based Web UI (HTML/CSS/JavaScript; planned, not implemented)
 
 ## Optional browser interface
 
 An optional local Web UI is a planned product goal. It will use HTML, CSS, and JavaScript, be served by Ember's local HTTP service, and communicate through Ember's public API. It will not contain inference logic and will not be required for CLI or engine use. Planned capabilities include browser chat, model management, generation settings, runtime/hardware monitoring, and logs. It is not implemented and is not an MVP prerequisite. See [the Web UI specification](docs/WEB_UI.md).
 
-The first architecture target is the Qwen2 decoder-only family, using Qwen2.5-0.5B-Instruct as the reference configuration. A synthetic-weight Qwen2 model forward path can execute one or more decoder blocks and produce logits. It is prefill-only and does not load a real GGUF checkpoint; see [ADR 0004](docs/decisions/0004-qwen2-architecture.md).
+The first architecture target is the Qwen2 decoder-only family, using Qwen2.5-0.5B-Instruct as the reference configuration. Synthetic-weight tests cover prefill, incremental KV-cached generation, and tokenizer-aware text generation. The real Qwen2.5-0.5B-Instruct checkpoint is the selected validation target but has not yet been loaded or compared with reference logits; see [ADR 0004](docs/decisions/0004-qwen2-architecture.md) and [the real-model validation procedure](docs/REAL_MODEL_VALIDATION.md).
 
 See [PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for the implementation checkpoint and [HANDOFF.md](HANDOFF.md) for the development constraints and next task.
