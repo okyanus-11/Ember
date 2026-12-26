@@ -2,7 +2,7 @@
 
 Ember is an open-source, local-first AI runtime built around an **independently implemented inference engine**. It is not an Ollama frontend, a llama.cpp wrapper, or a rebranded third-party runtime. The long-term product will offer a CLI, local API, SDKs, and an **optional browser-based Web UI**.
 
-> **Early development:** Ember has a C++20 CPU engine, a tested Qwen2 tokenizer, GGUF v3 parsing with F32/F16/BF16 and Q4_0-to-F32 tensor conversion, and a synthetic-weight Qwen2 prefill forward path that returns logits. A Qwen2 GGUF loader maps supported tensors into Ember-owned weights. Incremental decoding, a per-layer KV cache, greedy sampling, and token-ID generation are implemented and tested with synthetic weights/files. A published checkpoint has not yet been validated, and tokenizer-to-generation integration remains in progress.
+> **Early development:** Ember has a C++20 CPU engine, a tested Qwen2 tokenizer, GGUF v3 parsing with F32/F16/BF16 and Q4_0-to-F32 tensor conversion, and a synthetic-weight Qwen2 prefill forward path that returns logits. A Qwen2 GGUF loader maps supported tensors into Ember-owned weights. Incremental decoding, a per-layer KV cache, greedy sampling, and token-ID generation are implemented and tested with synthetic weights/files. A combined checkpoint API now loads the model and tokenizer from one GGUF parse, and tokenizer-aware greedy text generation is implemented. A published checkpoint has not yet been validated.
 
 ## Engineering constraints
 
@@ -64,7 +64,7 @@ For a debug build, replace Release with Debug. Set `-DBUILD_TESTING=OFF` to omit
 - **GGUF v3 parser:** little-endian header, typed metadata and arrays, tensor descriptors, alignment, and bounds validation.
 - **GGUF tensor conversion:** validated F32, IEEE F16, BF16, and Q4_0 payloads decode to Ember-owned F32 tensors with shape, row-alignment, and payload-size checks.\n- **Qwen2 GGUF loader:** validates Qwen2 architecture metadata and all required tensor descriptors, maps embeddings/attention/MLP/norm weights, handles tied or separate output heads, and preflights shapes before decoding weights. Synthetic fixture tests exercise loading and a forward pass.
 - **Incremental Qwen2 decoding:** one-token forward passes append per-layer K/V tensors, use absolute RoPE positions, and attend over cached prefixes. Cache updates are transactional.
-- **Greedy generation:** deterministic argmax sampling, lowest-ID tie breaking, finite-logit validation, and optional EOS stopping. The current API returns token IDs, not decoded text.
+- **Greedy generation:** deterministic argmax sampling, lowest-ID tie breaking, finite-logit validation, and optional EOS stopping. The combined checkpoint API connects tokenizer encoding, cached generation, and decoded output text.
 
 ## GGUF support boundary
 
