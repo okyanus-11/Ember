@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-26  
 **Repository:** https://github.com/okyanus-11/Ember  
 **Primary branch:** **main**  
-**Current state:** The C++20 CPU engine includes a Qwen2 GGUF loader, prefill and incremental decoder paths, a transactional per-layer KV cache, deterministic greedy sampling, and autoregressive token generation. GGUF parsing and F32/F16/BF16/Q4_0 conversion remain Ember-owned. Synthetic checkpoint loading, cached-vs-prefill logit equivalence, and generation are covered by GCC/Clang CI. A published real checkpoint has not yet been loaded; CLI, API, SDKs, GPU backends, and the optional browser UI remain unimplemented.
+**Current state:** The C++20 CPU engine includes a Qwen2 GGUF loader, prefill and incremental decoder paths, a transactional per-layer KV cache, deterministic greedy sampling, and autoregressive token generation. GGUF parsing and F32/F16/BF16/Q4_0 conversion remain Ember-owned. Synthetic checkpoint loading, cached-vs-prefill logit equivalence, and generation are covered by GCC/Clang CI. A published real checkpoint has not yet been loaded. A minimal native CLI supports experimental model inspection and raw-prompt greedy completion; model management, API, SDKs, GPU backends, and the optional browser UI remain unimplemented.
 
 ## Current checkpoint
 
@@ -45,7 +45,8 @@
 - [x] Q4_0 block size calculation, per-row alignment validation, and F32 dequantization
 - [x] Qwen2 GGUF metadata and tensor-name mapping for F32/F16/BF16/Q4_0 tensors
 - [ ] Additional quantized formats beyond Q4_0
-- [ ] Model registry/downloader and CLI
+- [x] Minimal native CLI for Qwen2 GGUF inspection and raw-prompt greedy completion
+- [ ] Model registry/downloader and full model-management CLI
 - [ ] API and SDKs
 - [ ] Optional browser-based Web UI (planned; depends on the stable HTTP API)
 - [ ] GPU backend
@@ -53,6 +54,7 @@
 
 ## Recent implementation commits
 
+- `b1d1c18` — document experimental native CLI usage
 - `94b1534` — test combined checkpoint loading and tokenizer-aware text generation
 - `fdcc573` — validate tokenizer and embedding vocabulary sizes
 - `d46c822` — connect tokenizer to greedy text generation
@@ -146,7 +148,7 @@ GitHub Actions run [#51910662903](https://github.com/okyanus-11/Ember/actions/ru
 
 ## Known limitations
 
-- The combined Qwen2 checkpoint loader and text-generation path are covered with a tiny synthetic GGUF fixture, not a published checkpoint. A real Qwen2 GGUF model has not yet been loaded or compared against reference logits. Chat-template formatting is not implemented.
+- The combined Qwen2 checkpoint loader and text-generation path are covered with a tiny synthetic GGUF fixture, not a published checkpoint. A real Qwen2 GGUF model has not yet been loaded or compared against reference logits. The experimental CLI does not apply a chat template or provide model download/management.
 - GGUF support includes v3 little-endian metadata/descriptors, F32/F16/BF16/Q4_0 conversion, and a strict Qwen2 metadata/tensor mapping loader. Other quantized block types and sharded files are not decoded.
 - The tokenizer is currently limited to the GPT-2 byte-level BPE plus Qwen2 pre-tokenizer metadata contract. SentencePiece/Unigram, Llama-specific, WordPiece, and other tokenizer families are not supported.
 - Graph execution is eager and stores intermediate tensors; no memory planner, graph optimizer, operator fusion, batching, or multithreading exists.
