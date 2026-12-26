@@ -6,7 +6,7 @@
 > **Owner:** `okyanus-11`  
 > **Default branch:** `main`  
 > **Project name:** Ember  
-> **Status at handoff update (2026-12-26):** The repository has an Ember-owned F32 CPU engine, tested Qwen2 tokenizer, GGUF v3 parser, Qwen2 operators and decoder blocks, and a prefill-only stacked model forward path that returns logits for caller-supplied F32 weights. Qwen2.5-0.5B-Instruct remains the reference architecture, not a supported checkpoint. F16/BF16 and quantized payload decoding, a real GGUF-to-model weight loader, KV cache, sampler, generation, and optional browser UI remain future work.
+> **Status at handoff update (2026-12-26):** Ember has a tested prefill-only Qwen2 model forward path for caller-supplied F32 weights, a Qwen2 tokenizer, and GGUF v3 decoding from F32/F16/BF16 payloads into F32 tensors. Qwen2.5-0.5B-Instruct is the reference architecture, not a supported checkpoint. Quantized tensor decoding, GGUF-to-model weight mapping/loading, persistent KV cache, sampler, generation, and the optional browser UI remain future work.
 
 ---
 
@@ -745,4 +745,4 @@ Read `HANDOFF.md` completely, inspect the current repository and Git state, and 
 
 Do not stop at planning. Select the next smallest meaningful task, implement it in the repository, add tests, run the tests, fix failures, and commit coherent working changes. Keep the project status and handoff current. If a task is too large, break it down and complete the first useful increment. Be honest about blockers and never claim untested work is complete.
 
-**Immediate next task:** extend the GGUF tensor decoder to convert F16 and BF16 payloads into Ember-owned F32 tensors. Preserve all descriptor and payload bounds checks; use explicit little-endian reads and well-defined bit conversion, and add edge-case tests for subnormals, signed zero, infinities, NaNs, truncation, and shape mismatches. Keep quantized tensor types explicitly unsupported until their own block layouts and dequantization formulas have independent fixtures. Run GCC/Clang CI. After F16/BF16 are solid, implement the supported quantized block decoders, then write the Qwen2 tensor-name-to-weight mapping and a real GGUF model load test.
+**Immediate next task:** implement Q4_0 GGUF block decoding into F32. First verify the official block layout and row/block constraints, then add overflow-safe byte-size calculation and strict payload bounds validation. Decode the F16 scale and packed signed 4-bit values using Ember-owned code, and add hand-built known-value fixtures for zero, positive/negative quants, extrema, non-unit scales, truncated data, and invalid dimensions. Keep other quantized types unsupported. Run GCC and Clang CI. Once Q4_0 is tested, expand the quantization formats needed by the chosen Qwen2 checkpoint and then add a full GGUF-to-Qwen2 weight mapping/load test.

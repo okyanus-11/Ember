@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-26  
 **Repository:** https://github.com/okyanus-11/Ember  
 **Primary branch:** **main**  
-**Current state:** The C++20 CPU foundation includes an owning F32 tensor, scalar operators, an eager graph executor, a bounds-checked GGUF v3 metadata/descriptor parser with F32 payload decoding, a tested Ember-owned Qwen2 byte-level BPE tokenizer, last-dimension RMSNorm, Qwen2-compatible RoPE, causal grouped-query attention, dense linear projections, SwiGLU, a standalone Qwen2 gated MLP sublayer, a tested prefill-only Qwen2 decoder block, token embedding lookup, the final RMSNorm/logits projection, and a prefill-only stacked Qwen2 model forward path. The first target architecture has been selected, but transformer execution and end-to-end model inference are not implemented. An optional local browser-based Web UI remains a documented future feature.
+**Current state:** The C++20 CPU foundation includes an owning F32 tensor, scalar operators, an eager graph executor, a bounds-checked GGUF v3 metadata/descriptor parser with F32/F16/BF16-to-F32 payload decoding, a tested Ember-owned Qwen2 byte-level BPE tokenizer, last-dimension RMSNorm, Qwen2-compatible RoPE, causal grouped-query attention, dense linear projections, SwiGLU, a standalone Qwen2 gated MLP sublayer, a tested prefill-only Qwen2 decoder block, token embedding lookup, the final RMSNorm/logits projection, and a prefill-only stacked Qwen2 model forward path. The first target architecture has been selected and a synthetic-weight, prefill-only Qwen2 forward path returns vocabulary logits. Real GGUF-backed inference and text generation are not implemented. An optional local browser-based Web UI remains a documented future feature.
 
 ## Current checkpoint
 
@@ -26,7 +26,7 @@
 - [x] GGUF v3 little-endian header and metadata parser
 - [x] GGUF metadata arrays and tensor descriptors
 - [x] Tensor descriptor alignment, dimension, and payload-bound validation
-- [x] F32 GGUF payload decoding into Ember-owned Tensor storage
+- [x] F32, F16, and BF16 GGUF payload conversion into Ember-owned F32 Tensor storage
 - [x] Qwen2 byte-level BPE tokenizer builds and all 13 tokenizer tests pass
 - [x] Causal grouped-query attention (GQA), including head mapping and incremental position offsets
 - [x] Generic rank-2 linear projection with optional bias
@@ -88,7 +88,7 @@
 - Feed names and shapes are validated.
 - The graph is an initial eager executor, not an optimizing compiler: memory planning, node fusion, automatic scheduling, batching, and graph serialization are not implemented.
 
-### GGUF reader and F32 decoding
+### GGUF reader and F32 conversion
 
 - Supports little-endian **GGUF v3** only.
 - Parses scalar metadata and homogeneous metadata arrays, plus tensor names, dimensions, raw tensor type IDs, offsets, and alignment.
@@ -96,8 +96,8 @@
 - Checks malformed/truncated metadata, invalid dimensions, duplicate names/keys, misaligned offsets, and fixed-width payload bounds.
 - Recognizes fixed-width types whose payload size is currently encoded in the parser; other type IDs are retained as descriptors without guessing their byte size.
 - `GgufFile::tensor_data` exposes a raw view when byte size is known.
-- `GgufFile::load_f32_tensor` decodes F32 only, using explicit little-endian byte assembly and `std::bit_cast`, into a new Ember-owned `Tensor`.
-- F16, BF16, quantized block sizing/dequantization, sharded files, and complete model loading remain unsupported.
+- `GgufFile::load_f32_tensor` converts GGUF F32, IEEE F16, and BF16 payloads into Ember-owned F32 `Tensor` storage. F16 conversion handles normal and subnormal values; BF16 is expanded from its high 16 bits. Both preserve signed zero, infinities, and NaNs.
+- Quantized block sizing/dequantization, sharded files, metadata-to-Qwen2 weight mapping, and complete model loading remain unsupported.
 
 ## Engineering decisions and constraints
 
@@ -113,21 +113,21 @@
 
 ## Validation
 
-**Latest verified implementation commit:** `c95e01afe4dafc36155d71fc1f3adf469074d039c2d2ad8d233246dc62f41297`
+**Latest verified implementation commit:** `08b2d9e32cc15f14fda0434611c0cfb36a499eba5235d6e2ec1b319adfff33ab`
 
-GitHub Actions run [#51909749583](https://github.com/okyanus-11/Ember/actions/runs/51909749583) completed successfully on both GCC and Clang. Each job completed SHA-256 checkout, CMake configuration, build, and both CTest targets:
+GitHub Actions run [#51910008461](https://github.com/okyanus-11/Ember/actions/runs/51910008461) completed successfully on both GCC and Clang. Each job completed SHA-256 checkout, CMake configuration, build, and both CTest targets:
 
 | Compiler | Engine test executable | Tokenizer test executable | CTest |
 |---|---:|---:|---:|
-| GCC | 81/81 cases | 13/13 cases | 2/2 passed |
-| Clang | 81/81 cases | 13/13 cases | 2/2 passed |
+| GCC | 83/83 cases | 13/13 cases | 2/2 passed |
+| Clang | 83/83 cases | 13/13 cases | 2/2 passed |
 
-**94 test cases are registered across the two in-repository test executables.** The test executables return failure if any individual case fails. Local compilation was not performed in this environment; these results are from GitHub Actions.
+**96 test cases are registered across the two in-repository test executables.** The test executables return failure if any individual case fails. Local compilation was not performed in this environment; these results are from GitHub Actions.
 
 ## Known limitations
 
 - The Qwen2 forward path executes a configurable stack of supplied decoder-layer weights and returns raw logits, but has only been tested with tiny synthetic F32 weights. No checkpoint loader or real-model weights are connected yet. It is prefill-only, has no persistent KV cache, sampler, or text-generation loop.
-- GGUF support is v3 little-endian metadata/descriptors plus F32 payload decoding. The reference Qwen2.5-0.5B-Instruct checkpoint is published with BF16 weights; BF16/F16 and supported quantized decoding are not implemented.
+- GGUF support includes v3 little-endian metadata/descriptors and conversion of F32/F16/BF16 payloads to F32. Quantized block types are still not decoded, and no complete GGUF-to-Qwen2 model loader exists.
 - The tokenizer is currently limited to the GPT-2 byte-level BPE plus Qwen2 pre-tokenizer metadata contract. SentencePiece/Unigram, Llama-specific, WordPiece, and other tokenizer families are not supported.
 - Graph execution is eager and stores intermediate tensors; no memory planner, graph optimizer, operator fusion, batching, or multithreading exists.
 - No SIMD specialization, GPU backend, model registry/downloader, CLI, API, SDK, or browser-based Web UI exists. The optional Web UI is planned and specified in [WEB_UI.md](WEB_UI.md); it is not an MVP prerequisite.
