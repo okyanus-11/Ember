@@ -25,6 +25,7 @@ add_library(ember_engine STATIC
     engine/src/qwen2_gguf_loader.cpp
     engine/src/greedy.cpp
     engine/src/qwen2_generation.cpp
+    engine/src/qwen2_checkpoint.cpp
     engine/src/rope.cpp
     engine/src/softmax.cpp
     engine/src/tensor.cpp
