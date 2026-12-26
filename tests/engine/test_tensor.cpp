@@ -499,6 +499,35 @@ void qwen2_model_forward_runs_multiple_decoder_layers_in_order() {
     check_near(actual.at(1), expected.at(1));
 }
 
+void qwen2_incremental_kv_cache_matches_full_prefill_logits() {
+    const auto layer_weights = make_identity_qwen2_decoder_weights();
+    const ember::Tensor embeddings(ember::Shape{3, 2},
+        std::vector<float>{0.25F, -0.5F, 1.0F, 2.0F, -1.0F, 0.5F});
+    const ember::Tensor final_norm(ember::Shape{2}, std::vector<float>{1.0F, 1.0F});
+    const ember::architectures::qwen2::ModelConfig config{{2, 1, 1, 10000.0, 1.0e-6F}, 1};
+    const ember::architectures::qwen2::ModelWeights weights{
+        embeddings, {layer_weights}, final_norm, std::nullopt};
+    const std::array<std::uint32_t, 3> ids{1, 2, 0};
+    const ember::Tensor prefill = ember::architectures::qwen2::forward_logits(ids, config, weights);
+
+    ember::architectures::qwen2::KvCache cache;
+    for (std::size_t position = 0; position < ids.size(); ++position) {
+        const ember::Tensor step = ember::architectures::qwen2::forward_token_logits(
+            ids[position], config, weights, cache);
+        CHECK(step.shape() == ember::Shape({1, 3}));
+        CHECK(cache.next_position == position + 1);
+        CHECK(cache.layers.size() == 1);
+        CHECK(cache.layers[0].keys->shape() == ember::Shape({position + 1, 1, 2}));
+        CHECK(cache.layers[0].values->shape() == ember::Shape({position + 1, 1, 2}));
+        for (std::size_t token = 0; token < 3; ++token) {
+            check_near(step.at(token), prefill.at(position * 3 + token), 2.0e-5F);
+        }
+    }
+    cache.clear();
+    CHECK(cache.layers.empty());
+    CHECK(cache.next_position == 0);
+}
+
 void qwen2_model_forward_supports_empty_sequences() {
     const auto layer_weights = make_identity_qwen2_decoder_weights();
     const ember::Tensor embeddings(ember::Shape{3, 2});
@@ -1550,7 +1579,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 85> tests{{
+    const std::array<TestCase, 86> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -1600,6 +1629,7 @@ int main() {
 
         {"Qwen2 model forward runs embedding decoder and tied logits", qwen2_model_forward_runs_embedding_decoder_and_tied_logits},
         {"Qwen2 model forward runs multiple decoder layers", qwen2_model_forward_runs_multiple_decoder_layers_in_order},
+        {"Qwen2 incremental KV cache matches full prefill logits", qwen2_incremental_kv_cache_matches_full_prefill_logits},
         {"Qwen2 model forward supports empty sequences", qwen2_model_forward_supports_empty_sequences},
         {"Qwen2 model forward rejects invalid inputs", qwen2_model_forward_rejects_invalid_ids_layers_and_shapes},
         {"embedding lookup copies vocabulary rows in order", embedding_lookup_copies_requested_vocabulary_rows_in_order},
