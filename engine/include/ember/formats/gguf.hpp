@@ -62,13 +62,12 @@ struct GgufFile final {
 
     [[nodiscard]] const GgufTensorInfo& tensor(std::string_view name) const;
 
-    /// Return a bounded raw payload view for supported fixed-width tensor types.
-    /// Quantized tensor descriptors are retained, but their block byte sizes are not
-    /// decoded by this first parser increment.
+    /// Return a bounded raw payload view for supported fixed-width and block-quantized types.
+    /// Currently Q4_0 is the only quantized format with a known block byte size.
     [[nodiscard]] std::span<const std::byte> tensor_data(
         std::span<const std::byte> source, std::string_view name) const;
-    /// Decode supported F32, F16, or BF16 payloads into rank-preserving
-    /// Ember-owned F32 tensor storage. Quantized blocks remain unsupported.
+    /// Decode supported F32, F16, BF16, or Q4_0 payloads into rank-preserving
+    /// Ember-owned F32 tensor storage. Other quantized block formats remain unsupported.
     [[nodiscard]] Tensor load_f32_tensor(
         std::span<const std::byte> source, std::string_view name) const;
 };

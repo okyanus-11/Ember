@@ -396,6 +396,10 @@ GgufFile GgufParser::parse(std::span<const std::byte> bytes) {
         }
         const std::size_t elements = checked_elements(info.dimensions);
         info.type = cursor.u32();
+        if (info.type == 2U
+            && (info.dimensions.empty() || info.dimensions.front() % 32U != 0U)) {
+            throw GgufError("GGUF Q4_0 fastest tensor dimension must be divisible by 32");
+        }
         info.offset = cursor.u64();
         if (info.offset % file.alignment != 0) throw GgufError("GGUF tensor offset is misaligned");
         info.byte_size = fixed_tensor_bytes(info.type, elements);
