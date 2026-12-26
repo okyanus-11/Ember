@@ -1,5 +1,7 @@
 #include "ember/architectures/qwen2/generation.hpp"
 
+#include "ember/architectures/qwen2/checkpoint.hpp"
+
 #include "ember/sampling/greedy.hpp"
 
 #include <stdexcept>
@@ -35,4 +37,19 @@ std::vector<std::uint32_t> generate_greedy(
     return generated;
 }
 
+
+std::string generate_greedy_text(
+    const std::string_view prompt,
+    const LoadedCheckpoint& checkpoint,
+    const std::size_t max_new_tokens,
+    const std::optional<std::uint32_t> eos_token_id) {
+    const std::vector<std::uint32_t> prompt_ids = checkpoint.tokenizer.encode(prompt);
+    if (prompt_ids.empty()) {
+        throw std::invalid_argument("Qwen2 text generation prompt produced no tokens");
+    }
+    const std::vector<std::uint32_t> generated = generate_greedy(
+        prompt_ids, checkpoint.model.config, checkpoint.model.weights,
+        max_new_tokens, eos_token_id);
+    return checkpoint.tokenizer.decode(generated, true);
+}
 }  // namespace ember::architectures::qwen2
