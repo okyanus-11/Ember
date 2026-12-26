@@ -6,7 +6,7 @@
 > **Owner:** `okyanus-11`  
 > **Default branch:** `main`  
 > **Project name:** Ember  
-> **Status at handoff update (2026-12-26):** Ember has a tested prefill-only Qwen2 model forward path for caller-supplied F32 weights, a Qwen2 tokenizer, and GGUF v3 decoding from F32/F16/BF16 payloads into F32 tensors. Qwen2.5-0.5B-Instruct is the reference architecture, not a supported checkpoint. Quantized tensor decoding, GGUF-to-model weight mapping/loading, persistent KV cache, sampler, generation, and the optional browser UI remain future work.
+> **Status at handoff update (2026-12-26):** Ember has a tested prefill-only Qwen2 forward path, a Qwen2 tokenizer, GGUF v3 parsing and F32/F16/BF16/Q4_0 conversion, and a Qwen2 GGUF loader that maps architecture metadata and tensor names into Ember-owned weights. The loader passes a synthetic one-layer GGUF fixture on GCC and Clang. No published real checkpoint has yet been validated. Persistent KV cache, autoregressive generation, CLI, API, SDKs, GPU backends, and the optional browser UI remain future work.
 
 ---
 
@@ -44,7 +44,7 @@ C++20 is accepted for the inference core through ADR 0001. The remaining technic
 - **Build system:** CMake.
 - **Testing:** GoogleTest or Catch2 for C++ unit tests; Python pytest for Python-layer tests.
 - **Formatting/static checks:** clang-format, clang-tidy, and Ruff for Python.
-- **Initial numerical type:** F32 reference path. Add F16/BF16 and quantized kernels after the core works.
+- **Initial numerical type:** F32 reference path. The current GGUF reader converts F16, BF16, and Q4_0 payloads into F32; native low-precision compute and additional quantization kernels remain future work.
 - **First platform:** Linux, with Arch Linux as the developer's first test environment.
 - **First model format:** GGUF, parsed by Ember's own code.
 - **First backend:** Ember CPU backend, initially scalar and portable; later SIMD-specialized kernels.
@@ -745,4 +745,4 @@ Read `HANDOFF.md` completely, inspect the current repository and Git state, and 
 
 Do not stop at planning. Select the next smallest meaningful task, implement it in the repository, add tests, run the tests, fix failures, and commit coherent working changes. Keep the project status and handoff current. If a task is too large, break it down and complete the first useful increment. Be honest about blockers and never claim untested work is complete.
 
-**Immediate next task:** implement the Qwen2 GGUF metadata parser and tensor-name-to-weight mapping. Validate `general.architecture=qwen2` and parse hidden size, layer count, intermediate size, query/KV head counts, RMSNorm epsilon, and RoPE base. Map the standard Qwen2 tensor names into the existing `ModelWeights` and `DecoderLayerWeights` structures. Explicitly account for GGUF matrix dimension order and test with asymmetric toy matrices so an accidental transpose cannot pass. Decode supported F32/F16/BF16/Q4_0 tensors through the existing conversion API; fail clearly for unsupported formats or missing tensors. Use synthetic GGUF fixtures with realistic metadata/tensor names, verify all shapes before allocating model weights, and test tied/untied heads plus malformed files. Do not claim real checkpoint support until an actual published Qwen2 GGUF model loads and produces logits that match a trustworthy reference.
+**Immediate next task:** implement incremental Qwen2 decoding with a persistent per-layer KV cache. The Qwen2 GGUF loader now parses the architecture metadata, maps standard tensor names, preflights required descriptors and dimensions, and materializes supported F32/F16/BF16/Q4_0 tensors into Ember-owned F32 weights. It is covered by a synthetic one-layer GGUF fixture and GCC/Clang CI. Add a cache type with explicit positions and per-layer K/V ownership; implement a one-token decoder path that applies RoPE at the current absolute position and attends over cached keys/values. Compare token-by-token logits against full-prefill logits on deterministic synthetic weights. Then add greedy sampling and stop-token handling. Do not claim real checkpoint compatibility until a published Qwen2 GGUF model loads and its logits match a trustworthy reference.
