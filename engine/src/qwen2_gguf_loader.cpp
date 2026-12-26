@@ -45,22 +45,51 @@ template <typename T>
     return result;
 }
 
+[[nodiscard]] const formats::GgufTensorInfo& require_tensor(
+    const formats::GgufFile& file, const std::string& name) {
+    const auto found = std::find_if(file.tensors.begin(), file.tensors.end(),
+        [&name](const formats::GgufTensorInfo& info) { return info.name == name; });
+    if (found == file.tensors.end()) {
+        throw formats::GgufError("missing required Qwen2 tensor: " + name);
+    }
+    if (found->type != 0 && found->type != 1 && found->type != 2 && found->type != 30) {
+        throw formats::GgufError("unsupported GGUF tensor type for Qwen2 tensor: " + name);
+    }
+    return *found;
+}
+
+void validate_matrix_descriptor(
+    const formats::GgufFile& file, const std::string& name,
+    const std::size_t rows, const std::size_t columns) {
+    const auto& info = require_tensor(file, name);
+    if (info.dimensions.size() != 2
+        || info.dimensions[0] != columns || info.dimensions[1] != rows) {
+        throw formats::GgufError("Qwen2 tensor has incompatible GGUF dimensions: " + name);
+    }
+}
+
+void validate_vector_descriptor(
+    const formats::GgufFile& file, const std::string& name, const std::size_t length) {
+    const auto& info = require_tensor(file, name);
+    if (info.dimensions.size() != 1 || info.dimensions[0] != length) {
+        throw formats::GgufError("Qwen2 tensor has incompatible GGUF dimensions: " + name);
+    }
+}
+
+void validate_optional_vector_descriptor(
+    const formats::GgufFile& file, const std::string& name, const std::size_t length) {
+    const auto found = std::find_if(file.tensors.begin(), file.tensors.end(),
+        [&name](const formats::GgufTensorInfo& info) { return info.name == name; });
+    if (found != file.tensors.end()) validate_vector_descriptor(file, name, length);
+}
+
 [[nodiscard]] Tensor load_matrix(
     const formats::GgufFile& file,
     const std::span<const std::byte> bytes,
     const std::string& name,
     const std::size_t rows,
     const std::size_t columns) {
-    const auto found = std::find_if(file.tensors.begin(), file.tensors.end(),
-        [&name](const formats::GgufTensorInfo& info) { return info.name == name; });
-    if (found == file.tensors.end()) {
-        throw formats::GgufError("missing required Qwen2 tensor: " + name);
-    }
-    if (found->dimensions.size() != 2
-        || found->dimensions[0] != columns
-        || found->dimensions[1] != rows) {
-        throw formats::GgufError("Qwen2 tensor has incompatible GGUF dimensions: " + name);
-    }
+    validate_matrix_descriptor(file, name, rows, columns);
     Tensor decoded = file.load_f32_tensor(bytes, name);
     return Tensor(Shape{rows, columns},
         std::vector<float>(decoded.values().begin(), decoded.values().end()));
@@ -71,14 +100,7 @@ template <typename T>
     const std::span<const std::byte> bytes,
     const std::string& name,
     const std::size_t length) {
-    const auto found = std::find_if(file.tensors.begin(), file.tensors.end(),
-        [&name](const formats::GgufTensorInfo& info) { return info.name == name; });
-    if (found == file.tensors.end()) {
-        throw formats::GgufError("missing required Qwen2 tensor: " + name);
-    }
-    if (found->dimensions.size() != 1 || found->dimensions[0] != length) {
-        throw formats::GgufError("Qwen2 tensor has incompatible GGUF dimensions: " + name);
-    }
+    validate_vector_descriptor(file, name, length);
     return file.load_f32_tensor(bytes, name);
 }
 
@@ -156,6 +178,35 @@ LoadedGgufModel load_gguf_model(const std::span<const std::byte> bytes) {
         throw formats::GgufError("Qwen2 token_embd.weight dimensions do not match architecture metadata");
     }
     const std::size_t vocabulary_size = embedding->dimensions[1];
+
+    // Validate every required name, type, rank, and dimension before decoding
+    // or allocating any of the potentially large model weight tensors.
+    validate_matrix_descriptor(file, "token_embd.weight", vocabulary_size, hidden_size);
+    validate_vector_descriptor(file, "output_norm.weight", hidden_size);
+    const auto output_descriptor = std::find_if(file.tensors.begin(), file.tensors.end(),
+        [](const formats::GgufTensorInfo& info) { return info.name == "output.weight"; });
+    if (output_descriptor != file.tensors.end()) {
+        validate_matrix_descriptor(file, "output.weight", vocabulary_size, hidden_size);
+    }
+    for (std::size_t index = 0; index < layer_count; ++index) {
+        const std::string prefix = "blk." + std::to_string(index) + ".";
+        validate_vector_descriptor(file, prefix + "attn_norm.weight", hidden_size);
+        validate_matrix_descriptor(file, prefix + "attn_q.weight", hidden_size, hidden_size);
+        validate_matrix_descriptor(file, prefix + "attn_k.weight", kv_size, hidden_size);
+        validate_matrix_descriptor(file, prefix + "attn_v.weight", kv_size, hidden_size);
+        validate_matrix_descriptor(file, prefix + "attn_output.weight", hidden_size, hidden_size);
+        validate_vector_descriptor(file, prefix + "ffn_norm.weight", hidden_size);
+        validate_matrix_descriptor(file, prefix + "ffn_gate.weight", intermediate_size, hidden_size);
+        validate_matrix_descriptor(file, prefix + "ffn_up.weight", intermediate_size, hidden_size);
+        validate_matrix_descriptor(file, prefix + "ffn_down.weight", hidden_size, intermediate_size);
+        validate_optional_vector_descriptor(file, prefix + "attn_q.bias", hidden_size);
+        validate_optional_vector_descriptor(file, prefix + "attn_k.bias", kv_size);
+        validate_optional_vector_descriptor(file, prefix + "attn_v.bias", kv_size);
+        validate_optional_vector_descriptor(file, prefix + "attn_output.bias", hidden_size);
+        validate_optional_vector_descriptor(file, prefix + "ffn_gate.bias", intermediate_size);
+        validate_optional_vector_descriptor(file, prefix + "ffn_up.bias", intermediate_size);
+        validate_optional_vector_descriptor(file, prefix + "ffn_down.bias", hidden_size);
+    }
 
     const ModelConfig config{
         DecoderLayerConfig{hidden_size, attention_heads, key_value_heads, rope_theta, norm_epsilon},
