@@ -1,6 +1,8 @@
 name: Real Qwen2 checkpoint validation
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
