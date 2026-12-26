@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-26  
 **Repository:** https://github.com/okyanus-11/Ember  
 **Primary branch:** **main**  
-**Current state:** The C++20 CPU foundation includes an owning F32 tensor, scalar operators, an eager graph executor, a bounds-checked GGUF v3 metadata/descriptor parser with F32 payload decoding, a tested Ember-owned Qwen2 byte-level BPE tokenizer, last-dimension RMSNorm, Qwen2-compatible RoPE, causal grouped-query attention, dense linear projections, SwiGLU, a standalone Qwen2 gated MLP sublayer, a tested prefill-only Qwen2 decoder block, token embedding lookup, and the final RMSNorm/logits projection. The first target architecture has been selected, but transformer execution and end-to-end model inference are not implemented. An optional local browser-based Web UI remains a documented future feature.
+**Current state:** The C++20 CPU foundation includes an owning F32 tensor, scalar operators, an eager graph executor, a bounds-checked GGUF v3 metadata/descriptor parser with F32 payload decoding, a tested Ember-owned Qwen2 byte-level BPE tokenizer, last-dimension RMSNorm, Qwen2-compatible RoPE, causal grouped-query attention, dense linear projections, SwiGLU, a standalone Qwen2 gated MLP sublayer, a tested prefill-only Qwen2 decoder block, token embedding lookup, the final RMSNorm/logits projection, and a prefill-only stacked Qwen2 model forward path. The first target architecture has been selected, but transformer execution and end-to-end model inference are not implemented. An optional local browser-based Web UI remains a documented future feature.
 
 ## Current checkpoint
 
@@ -35,6 +35,7 @@
 - [x] Single Qwen2 decoder block: pre-norm causal attention, RoPE, GQA, output projection, residuals, post-attention norm, and MLP
 - [x] F32 token embedding lookup with unsigned token-ID bounds validation
 - [x] Qwen2 final RMSNorm and vocabulary logits projection; tied embeddings supported
+- [x] Prefill-only Qwen2 model forward over an ordered stack of decoder layers
 - [ ] First complete Qwen2 decoder block and architecture-level tests
 - [ ] KV cache and sampler
 - [ ] End-to-end CPU text generation from a real GGUF model
@@ -47,6 +48,7 @@
 
 ## Recent implementation commits
 
+- `c95e01a` — prefill-only stacked Qwen2 forward path
 - `62f22b5` — token embedding lookup and Qwen2 final logits projection
 - `2f1217e` — first Qwen2 decoder block, prefill-only
 - `f4c586a` / `009b39a` — Qwen2 gated MLP composition and corrected numerical fixture
@@ -76,6 +78,7 @@
 - `ember::architectures::qwen2::decoder_layer` implements one prefill-only decoder block over `[sequence, hidden_size]` activations. It validates config/weights, applies input RMSNorm, Q/K/V projections, RoPE, causal GQA, output projection and attention residual, post-attention RMSNorm, MLP, and MLP residual. It recomputes the full prefix attention for each call and does not expose or retain a KV cache.
 - `ember::ops::embedding_lookup` gathers requested rows from a `[vocabulary_size, hidden_size]` matrix, validates every `uint32_t` token ID before allocation, preserves order and repeats, and returns `[sequence, hidden_size]`.
 - `ember::architectures::qwen2::project_logits` applies final learned RMSNorm and a vocabulary-by-hidden linear projection. Tied embeddings are supported by passing the same tensor as the embedding table and LM-head matrix.
+- `ember::architectures::qwen2::forward_logits` accepts token IDs, token embeddings, an ordered vector of decoder-layer weights, final RMSNorm, and an optional untied LM-head matrix. It validates model/layer dimensions, runs embedding lookup and every block in order, and returns raw F32 `[sequence, vocabulary_size]` logits. If the LM-head matrix is absent, the embedding matrix is reused. This is a full prefill forward path for caller-supplied synthetic or in-memory F32 weights; it is not a model loader, cache, sampler, or text-generation session.
 - The Qwen2 tokenizer implements the reversible byte-to-Unicode mapping, ranked BPE merges, special-token segmentation, byte fallback, and decoding. ICU is used for NFC normalization and PCRE2 for the Unicode-aware pre-tokenizer regex; neither is an inference runtime.
 
 ### Computation graph
@@ -110,20 +113,20 @@
 
 ## Validation
 
-**Latest verified implementation commit:** `62f22b54913b497f19f436a0c35220e1caf0407dd18cf8c176915189493a9fdf`
+**Latest verified implementation commit:** `c95e01afe4dafc36155d71fc1f3adf469074d039c2d2ad8d233246dc62f41297`
 
-GitHub Actions run [#51909316302](https://github.com/okyanus-11/Ember/actions/runs/51909316302) completed successfully on both GCC and Clang. Each job completed SHA-256 checkout, CMake configuration, build, and both CTest targets:
+GitHub Actions run [#51909749583](https://github.com/okyanus-11/Ember/actions/runs/51909749583) completed successfully on both GCC and Clang. Each job completed SHA-256 checkout, CMake configuration, build, and both CTest targets:
 
 | Compiler | Engine test executable | Tokenizer test executable | CTest |
 |---|---:|---:|---:|
-| GCC | 77/77 cases | 13/13 cases | 2/2 passed |
-| Clang | 77/77 cases | 13/13 cases | 2/2 passed |
+| GCC | 81/81 cases | 13/13 cases | 2/2 passed |
+| Clang | 81/81 cases | 13/13 cases | 2/2 passed |
 
-**90 test cases are registered across the two in-repository test executables.** The test executables return failure if any individual case fails. Local compilation was not performed in this environment; these results are from GitHub Actions.
+**94 test cases are registered across the two in-repository test executables.** The test executables return failure if any individual case fails. Local compilation was not performed in this environment; these results are from GitHub Actions.
 
 ## Known limitations
 
-- The repository contains one tested Qwen2 decoder block, not a stacked 24-layer model. Token embedding lookup and the final RMSNorm/logits projection exist as separate primitives, but they are not yet composed into a full model forward path. There is no persistent KV cache, sampler, or text-generation loop. The block recomputes the complete prefix and is prefill-only.
+- The Qwen2 forward path executes a configurable stack of supplied decoder-layer weights and returns raw logits, but has only been tested with tiny synthetic F32 weights. No checkpoint loader or real-model weights are connected yet. It is prefill-only, has no persistent KV cache, sampler, or text-generation loop.
 - GGUF support is v3 little-endian metadata/descriptors plus F32 payload decoding. The reference Qwen2.5-0.5B-Instruct checkpoint is published with BF16 weights; BF16/F16 and supported quantized decoding are not implemented.
 - The tokenizer is currently limited to the GPT-2 byte-level BPE plus Qwen2 pre-tokenizer metadata contract. SentencePiece/Unigram, Llama-specific, WordPiece, and other tokenizer families are not supported.
 - Graph execution is eager and stores intermediate tensors; no memory planner, graph optimizer, operator fusion, batching, or multithreading exists.
