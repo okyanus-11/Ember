@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-26  
 **Repository:** https://github.com/okyanus-11/Ember  
 **Primary branch:** **main**  
-**Current state:** The C++20 CPU engine includes a Qwen2 GGUF loader, prefill and incremental decoder paths, a transactional per-layer KV cache, deterministic greedy sampling, and autoregressive token generation. GGUF parsing and F32/F16/BF16/Q4_0 conversion remain Ember-owned. Synthetic checkpoint loading, cached-vs-prefill logit equivalence, and generation are covered by GCC/Clang CI. A published real checkpoint has not yet been loaded; tokenizer-to-generation integration, CLI, API, SDKs, GPU backends, and the optional browser UI remain unimplemented.
+**Current state:** The C++20 CPU engine includes a Qwen2 GGUF loader, prefill and incremental decoder paths, a transactional per-layer KV cache, deterministic greedy sampling, and autoregressive token generation. GGUF parsing and F32/F16/BF16/Q4_0 conversion remain Ember-owned. Synthetic checkpoint loading, cached-vs-prefill logit equivalence, and generation are covered by GCC/Clang CI. A published real checkpoint has not yet been loaded; CLI, API, SDKs, GPU backends, and the optional browser UI remain unimplemented.
 
 ## Current checkpoint
 
@@ -39,7 +39,9 @@
 - [x] First complete Qwen2 decoder block and architecture-level tests
 - [x] Incremental one-token Qwen2 decoding with transactional per-layer KV cache
 - [x] Deterministic greedy sampler and EOS-aware autoregressive token generation
-- [ ] End-to-end CPU text generation from a real GGUF model
+- [x] Combined GGUF checkpoint loading for Qwen2 weights and tokenizer from one parse
+- [x] Tokenizer-aware prompt encoding and generated-token decoding
+- [ ] End-to-end CPU text generation from a real published GGUF model
 - [x] Q4_0 block size calculation, per-row alignment validation, and F32 dequantization
 - [x] Qwen2 GGUF metadata and tensor-name mapping for F32/F16/BF16/Q4_0 tensors
 - [ ] Additional quantized formats beyond Q4_0
@@ -51,6 +53,9 @@
 
 ## Recent implementation commits
 
+- `94b1534` — test combined checkpoint loading and tokenizer-aware text generation
+- `fdcc573` — validate tokenizer and embedding vocabulary sizes
+- `d46c822` — connect tokenizer to greedy text generation
 - `0e175df` — avoid an unnecessary final generation forward pass
 - `d52851c` — greedy generation tests and CTest registration
 - `a543f0c` — transactional model-level cached token forward
@@ -91,7 +96,7 @@
 - `ember::architectures::qwen2::forward_logits` runs full-prompt prefill and returns raw F32 `[sequence, vocabulary_size]` logits.
 - `decoder_layer_step` appends one token's RoPE-transformed K/V tensors to a per-layer cache and attends over the cached prefix. It validates cache positions and returns a new cache rather than mutating the old one.
 - `forward_token_logits` applies one token through every layer and commits all layer caches only after the complete model forward and logits projection succeed.
-- `sampling::greedy_sample` deterministically selects the lowest token ID among equal maximum logits and rejects empty or non-finite logits. `qwen2::generate_greedy` processes the prompt, generates up to the requested number of new tokens, and stops before appending a configured EOS token. The generated output is token IDs; callers still use the tokenizer to decode text.
+- `sampling::greedy_sample` deterministically selects the lowest token ID among equal maximum logits and rejects empty or non-finite logits. `qwen2::generate_greedy` processes the prompt, generates up to the requested number of new tokens, and stops before appending a configured EOS token. `qwen2::load_checkpoint` parses a GGUF once and constructs both the Qwen2 model weights and tokenizer, validating vocabulary-size agreement. `generate_greedy_text` connects UTF-8 prompt encoding, cached generation, and generated-token decoding.
 - The Qwen2 tokenizer implements the reversible byte-to-Unicode mapping, ranked BPE merges, special-token segmentation, byte fallback, and decoding. ICU is used for NFC normalization and PCRE2 for the Unicode-aware pre-tokenizer regex; neither is an inference runtime.
 
 ### Computation graph
@@ -141,7 +146,7 @@ GitHub Actions run [#51910662903](https://github.com/okyanus-11/Ember/actions/ru
 
 ## Known limitations
 
-- The Qwen2 GGUF loader and generation path are covered with tiny synthetic weights/files, not a published checkpoint. A real Qwen2 GGUF model has not yet been loaded or compared against reference logits. Greedy generation returns token IDs and is not yet connected to tokenizer decoding or chat templates.
+- The combined Qwen2 checkpoint loader and text-generation path are covered with a tiny synthetic GGUF fixture, not a published checkpoint. A real Qwen2 GGUF model has not yet been loaded or compared against reference logits. Chat-template formatting is not implemented.
 - GGUF support includes v3 little-endian metadata/descriptors, F32/F16/BF16/Q4_0 conversion, and a strict Qwen2 metadata/tensor mapping loader. Other quantized block types and sharded files are not decoded.
 - The tokenizer is currently limited to the GPT-2 byte-level BPE plus Qwen2 pre-tokenizer metadata contract. SentencePiece/Unigram, Llama-specific, WordPiece, and other tokenizer families are not supported.
 - Graph execution is eager and stores intermediate tensors; no memory planner, graph optimizer, operator fusion, batching, or multithreading exists.
@@ -150,12 +155,12 @@ GitHub Actions run [#51910662903](https://github.com/okyanus-11/Ember/actions/ru
 
 ## Next task
 
-Complete the first **real-checkpoint text-generation vertical slice**:
+Validate the first **published real Qwen2 GGUF checkpoint**:
 
-1. Connect GGUF loading and Qwen2 tokenizer construction through one checkpoint API without duplicating parsing or losing tokenizer metadata.
-2. Add tokenizer-aware prompt encoding and generated-token decoding around generate_greedy.
-3. Obtain a small, license-compatible Qwen2 GGUF checkpoint and validate the exact tensor-name/dimension assumptions against it.
-4. Compare Ember's logits against a trustworthy reference on deterministic inputs; document tolerances and fix any layout or RoPE mismatches.
-5. Add a reproducible integration test that can run in CI with a small fixture and a separately documented opt-in real-model validation command.
+1. Choose a small, license-compatible Qwen2 GGUF export and record its repository revision, filename, checksum, and license.
+2. Run the combined checkpoint loader against the real file and fix any metadata, tokenizer, tensor-name, or dimension assumptions that do not match the actual export.
+3. Compare Ember logits against a trustworthy reference using identical token IDs and positions. Check embedding orientation, Q/K/V/O matrices, RoPE, RMSNorm, GQA, MLP, final norm, and tied output weights.
+4. Record numerical tolerances and add a documented opt-in real-model validation command. Do not commit large model weights or redistribute them without license permission.
+5. Once real-model correctness is established, add CLI model inspection and interactive chat, then the localhost HTTP API. The optional browser UI depends on that API. CUDA remains after CPU correctness.
 
-Only after real-model compatibility is established should work move to CLI/model management and the local HTTP API. Keep CUDA and the optional browser UI behind the CPU correctness milestone.
+The MVP is not complete until a real supported model can be loaded and generate a coherent response through Ember's own engine.
