@@ -130,6 +130,7 @@ Tensor decoder_layer(
         throw std::invalid_argument("Qwen2 decoder input hidden size does not match its configuration");
     }
     validate_decoder_layer(config, weights);
+    const std::size_t head_dimension = config.hidden_size / config.attention_heads;
 
     const Tensor normalized = ops::rms_norm_last_dim(
         hidden_states, weights.input_layer_norm_weight, config.rms_norm_epsilon);
