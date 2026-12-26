@@ -1,3 +1,5 @@
+#include "ember/architectures/qwen2/checkpoint.hpp"
+#include "ember/architectures/qwen2/generation.hpp"
 #include "ember/architectures/qwen2/gguf_loader.hpp"
 
 #include <algorithm>
@@ -66,7 +68,7 @@ std::vector<std::byte> make_tiny_qwen2() {
     for (const char ch : std::string("GGUF")) writer.u8(static_cast<std::uint8_t>(ch));
     writer.u32(3);
     writer.u64(tensors.size());
-    writer.u64(8);
+    writer.u64(12);
 
     writer.string("general.alignment"); writer.u32(4); writer.u32(32);
     writer.string("general.architecture"); writer.u32(8); writer.string("qwen2");
@@ -79,7 +81,12 @@ std::vector<std::byte> make_tiny_qwen2() {
     // Replace the metadata count above with a ninth entry for the RoPE base.
     // The writer is still a byte buffer, so patch the count in place below.
     writer.string("qwen2.rope.freq_base"); writer.u32(6); writer.f32(1000000.0F);
-    const std::uint64_t metadata_count = 9;
+    writer.string("tokenizer.ggml.model"); writer.u32(8); writer.string("gpt2");
+    writer.string("tokenizer.ggml.pre"); writer.u32(8); writer.string("qwen2");
+    writer.string("tokenizer.ggml.tokens");
+    writer.u32(9); writer.u32(8); writer.u64(5);
+    writer.string("a"); writer.string("b"); writer.string("c"); writer.string("d"); writer.string("e");
+    const std::uint64_t metadata_count = 12;
     for (unsigned int i = 0; i < 8; ++i) {
         writer.bytes[16U + i] = static_cast<std::byte>(metadata_count >> (i * 8U));
     }
@@ -128,6 +135,16 @@ void test_loads_tiny_qwen2_checkpoint_and_runs_forward() {
     }
     for (const float value : logits.values()) {
         if (!std::isfinite(value)) throw std::runtime_error("tiny Qwen2 logits are not finite");
+    }
+
+    const auto checkpoint = ember::architectures::qwen2::load_checkpoint(bytes);
+    if (checkpoint.tokenizer.vocabulary_size() != 5) {
+        throw std::runtime_error("combined checkpoint tokenizer vocabulary is inconsistent");
+    }
+    const std::string generated = ember::architectures::qwen2::generate_greedy_text(
+        "a", checkpoint, 2);
+    if (generated != "aa") {
+        throw std::runtime_error("tokenizer-aware generation did not decode the expected synthetic text");
     }
 }
 
