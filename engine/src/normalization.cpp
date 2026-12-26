@@ -138,7 +138,6 @@ Tensor rms_norm(const Tensor& input, const Tensor& weight, const float epsilon) 
     return rms_norm_impl(input, weight.values(), true, epsilon);
 }
 
-}  // namespace ember::ops
 
 Tensor rms_norm_last_dim(const Tensor& input, const float epsilon) {
     return rms_norm_last_dim_impl(input, {}, false, epsilon);
@@ -154,3 +153,4 @@ Tensor rms_norm_last_dim(const Tensor& input, const Tensor& weight, const float 
     return rms_norm_last_dim_impl(input, weight.values(), true, epsilon);
 }
 
+}  // namespace ember::ops
