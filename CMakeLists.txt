@@ -22,6 +22,7 @@ add_library(ember_engine STATIC
     engine/src/qwen2_decoder_layer.cpp
     engine/src/qwen2_lm_head.cpp
     engine/src/qwen2_model.cpp
+    engine/src/qwen2_gguf_loader.cpp
     engine/src/rope.cpp
     engine/src/softmax.cpp
     engine/src/tensor.cpp
