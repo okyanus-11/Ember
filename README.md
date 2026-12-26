@@ -55,6 +55,7 @@ For a debug build, replace Release with Debug. Set `-DBUILD_TESTING=OFF` to omit
 - **Dense projections:** row-major sequence activations projected with output-by-input weights and optional bias.
 - **SwiGLU:** shape-checked SiLU-gated elementwise multiplication for gated feed-forward networks.
 - **Qwen2 MLP:** a standalone gate/up/down feed-forward sublayer with optional projection biases.
+- **Qwen2 decoder block:** one complete prefill block combining pre-norm attention, causal GQA, RoPE, residual paths, and SwiGLU MLP.
 - **Tokenizer:** Ember-owned GPT-2 byte-level BPE with the Qwen2 pre-tokenizer, tested against synthetic GGUF metadata fixtures.
 - **Computation graph:** topologically ordered nodes for inputs, constants, existing tensor operators, and multiple outputs, executed through Ember's CPU kernels.
 - **GGUF v3 parser:** little-endian header, typed metadata and arrays, tensor descriptors, alignment, and bounds validation.
@@ -80,6 +81,6 @@ Quantized descriptors can be retained, but quantized block sizes, dequantization
 
 An optional local Web UI is a planned product goal. It will use HTML, CSS, and JavaScript, be served by Ember's local HTTP service, and communicate through Ember's public API. It will not contain inference logic and will not be required for CLI or engine use. Planned capabilities include browser chat, model management, generation settings, runtime/hardware monitoring, and logs. It is not implemented and is not an MVP prerequisite. See [the Web UI specification](docs/WEB_UI.md).
 
-The first architecture target is the Qwen2 decoder-only family, using Qwen2.5-0.5B-Instruct as the reference configuration. This is a development target, not a supported model claim; see [ADR 0004](docs/decisions/0004-qwen2-architecture.md).
+The first architecture target is the Qwen2 decoder-only family, using Qwen2.5-0.5B-Instruct as the reference configuration. One prefill-only decoder block is implemented and tested, but the full model is not yet supported; see [ADR 0004](docs/decisions/0004-qwen2-architecture.md).
 
 See [PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for the implementation checkpoint and [HANDOFF.md](HANDOFF.md) for the development constraints and next task.
