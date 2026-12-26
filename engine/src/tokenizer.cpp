@@ -521,4 +521,13 @@ const std::string& Qwen2BpeTokenizer::model_name() const noexcept {
     return model_name_;
 }
 
+
+std::optional<std::uint32_t> Qwen2BpeTokenizer::bos_token_id() const noexcept {
+    return bos_id_;
+}
+
+std::optional<std::uint32_t> Qwen2BpeTokenizer::eos_token_id() const noexcept {
+    return eos_id_;
+}
+
 }  // namespace ember::tokenizer
