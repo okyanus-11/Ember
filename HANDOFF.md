@@ -6,7 +6,7 @@
 > **Owner:** `okyanus-11`  
 > **Default branch:** `main`  
 > **Project name:** Ember  
-> **Status at handoff update (2026-12-26):** Ember has a tested prefill-only and incremental Qwen2 forward path, a transactional per-layer KV cache, deterministic greedy sampling, token-ID generation, a Qwen2 tokenizer, GGUF v3 parsing and F32/F16/BF16/Q4_0 conversion, and a Qwen2 GGUF loader. Synthetic loader, cached-vs-prefill, and generation tests pass on GCC and Clang. No published real checkpoint has yet been validated. Tokenizer-to-generation integration, CLI, API, SDKs, GPU backends, and the optional browser UI remain future work.
+> **Status at handoff update (2026-12-26):** Ember has a tested prefill-only and incremental Qwen2 forward path, a transactional per-layer KV cache, deterministic greedy sampling, token-ID generation, a Qwen2 tokenizer, GGUF v3 parsing and F32/F16/BF16/Q4_0 conversion, and a Qwen2 GGUF loader. Synthetic loader, cached-vs-prefill, and generation tests pass on GCC and Clang. No published real checkpoint has yet been validated. Model management, API, SDKs, GPU backends, and the optional browser UI remain future work.
 
 ---
 
