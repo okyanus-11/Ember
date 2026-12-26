@@ -130,6 +130,14 @@ void validate_optional_vector_descriptor(
 
 LoadedGgufModel load_gguf_model(const std::span<const std::byte> bytes) {
     const formats::GgufFile file = formats::GgufParser::parse(bytes);
+    return load_gguf_model(file, bytes);
+}
+
+LoadedGgufModel load_gguf_model(
+    const formats::GgufFile& file, const std::span<const std::byte> bytes) {
+    if (bytes.size() != file.file_size) {
+        throw formats::GgufError("Qwen2 loader source size differs from parsed GGUF file size");
+    }
     const auto architecture = file.metadata.find("general.architecture");
     if (architecture == file.metadata.end()) {
         throw formats::GgufError("GGUF is missing general.architecture");
