@@ -45,10 +45,6 @@ template <typename T>
     return result;
 }
 
-[[nodiscard]] std::string tensor_name(const std::size_t layer, const char* suffix) {
-    return "blk." + std::to_string(layer) + "." + suffix;
-}
-
 [[nodiscard]] Tensor load_matrix(
     const formats::GgufFile& file,
     const std::span<const std::byte> bytes,
@@ -103,10 +99,9 @@ template <typename T>
     const std::string& prefix,
     const std::size_t output_size,
     const std::size_t input_size) {
-    ProjectionWeights result;
-    result.weight = load_matrix(file, bytes, prefix + ".weight", output_size, input_size);
-    result.bias = load_optional_vector(file, bytes, prefix + ".bias", output_size);
-    return result;
+    return ProjectionWeights{
+        load_matrix(file, bytes, prefix + ".weight", output_size, input_size),
+        load_optional_vector(file, bytes, prefix + ".bias", output_size)};
 }
 
 }  // namespace
@@ -162,55 +157,46 @@ LoadedGgufModel load_gguf_model(const std::span<const std::byte> bytes) {
     }
     const std::size_t vocabulary_size = embedding->dimensions[1];
 
-    LoadedGgufModel loaded;
-    loaded.config.decoder_layer = DecoderLayerConfig{
-        hidden_size, attention_heads, key_value_heads, rope_theta, norm_epsilon};
-    loaded.config.layer_count = layer_count;
-    loaded.weights.token_embeddings = load_matrix(
+    const ModelConfig config{
+        DecoderLayerConfig{hidden_size, attention_heads, key_value_heads, rope_theta, norm_epsilon},
+        layer_count};
+    Tensor token_embeddings = load_matrix(
         file, bytes, "token_embd.weight", vocabulary_size, hidden_size);
-    loaded.weights.decoder_layers.reserve(layer_count);
+    std::vector<DecoderLayerWeights> decoder_layers;
+    decoder_layers.reserve(layer_count);
 
     for (std::size_t index = 0; index < layer_count; ++index) {
         const std::string prefix = "blk." + std::to_string(index) + ".";
-        DecoderLayerWeights layer;
-        layer.input_layer_norm_weight = load_vector(
-            file, bytes, prefix + "attn_norm.weight", hidden_size);
-        layer.query_projection = load_projection(
-            file, bytes, prefix + "attn_q", hidden_size, hidden_size);
-        layer.key_projection = load_projection(
-            file, bytes, prefix + "attn_k", kv_size, hidden_size);
-        layer.value_projection = load_projection(
-            file, bytes, prefix + "attn_v", kv_size, hidden_size);
-        layer.output_projection = load_projection(
-            file, bytes, prefix + "attn_output", hidden_size, hidden_size);
-        layer.post_attention_layer_norm_weight = load_vector(
-            file, bytes, prefix + "ffn_norm.weight", hidden_size);
-        layer.mlp.gate_projection = load_matrix(
-            file, bytes, prefix + "ffn_gate.weight", intermediate_size, hidden_size);
-        layer.mlp.up_projection = load_matrix(
-            file, bytes, prefix + "ffn_up.weight", intermediate_size, hidden_size);
-        layer.mlp.down_projection = load_matrix(
-            file, bytes, prefix + "ffn_down.weight", hidden_size, intermediate_size);
-        layer.mlp.gate_bias = load_optional_vector(
-            file, bytes, prefix + "ffn_gate.bias", intermediate_size);
-        layer.mlp.up_bias = load_optional_vector(
-            file, bytes, prefix + "ffn_up.bias", intermediate_size);
-        layer.mlp.down_bias = load_optional_vector(
-            file, bytes, prefix + "ffn_down.bias", hidden_size);
-        validate_decoder_layer(loaded.config.decoder_layer, layer);
-        loaded.weights.decoder_layers.push_back(std::move(layer));
+        DecoderLayerWeights layer{
+            load_vector(file, bytes, prefix + "attn_norm.weight", hidden_size),
+            load_projection(file, bytes, prefix + "attn_q", hidden_size, hidden_size),
+            load_projection(file, bytes, prefix + "attn_k", kv_size, hidden_size),
+            load_projection(file, bytes, prefix + "attn_v", kv_size, hidden_size),
+            load_projection(file, bytes, prefix + "attn_output", hidden_size, hidden_size),
+            load_vector(file, bytes, prefix + "ffn_norm.weight", hidden_size),
+            MlpWeights{
+                load_matrix(file, bytes, prefix + "ffn_gate.weight", intermediate_size, hidden_size),
+                load_matrix(file, bytes, prefix + "ffn_up.weight", intermediate_size, hidden_size),
+                load_matrix(file, bytes, prefix + "ffn_down.weight", hidden_size, intermediate_size),
+                load_optional_vector(file, bytes, prefix + "ffn_gate.bias", intermediate_size),
+                load_optional_vector(file, bytes, prefix + "ffn_up.bias", intermediate_size),
+                load_optional_vector(file, bytes, prefix + "ffn_down.bias", hidden_size)}};
+        validate_decoder_layer(config.decoder_layer, layer);
+        decoder_layers.push_back(std::move(layer));
     }
 
-    loaded.weights.final_norm_weight = load_vector(
-        file, bytes, "output_norm.weight", hidden_size);
+    Tensor final_norm_weight = load_vector(file, bytes, "output_norm.weight", hidden_size);
+    std::optional<Tensor> lm_head_weight;
     const auto output = std::find_if(file.tensors.begin(), file.tensors.end(),
         [](const formats::GgufTensorInfo& info) { return info.name == "output.weight"; });
     if (output != file.tensors.end()) {
-        loaded.weights.lm_head_weight = load_matrix(
-            file, bytes, "output.weight", vocabulary_size, hidden_size);
+        lm_head_weight = load_matrix(file, bytes, "output.weight", vocabulary_size, hidden_size);
     }
 
-    return loaded;
+    ModelWeights weights{
+        std::move(token_embeddings), std::move(decoder_layers),
+        std::move(final_norm_weight), std::move(lm_head_weight)};
+    return LoadedGgufModel{config, std::move(weights)};
 }
 
 }  // namespace ember::architectures::qwen2
