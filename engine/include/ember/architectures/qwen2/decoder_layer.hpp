@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <utility>
 
 namespace ember::architectures::qwen2 {
 
@@ -47,5 +48,22 @@ void validate_decoder_layer(
     const Tensor& hidden_states,
     const DecoderLayerConfig& config,
     const DecoderLayerWeights& weights);
+
+/// Per-layer cache for autoregressive decoding. Keys and values are stored
+/// as [cached_sequence, key_value_heads, head_dimension] tensors.
+struct LayerKvCache final {
+    std::optional<Tensor> keys;
+    std::optional<Tensor> values;
+};
+
+/// Process exactly one token at absolute position `position`, attending over
+/// the existing prefix plus the new token. Returns the new hidden state and a
+/// new cache; the input cache is never mutated on failure.
+[[nodiscard]] std::pair<Tensor, LayerKvCache> decoder_layer_step(
+    const Tensor& hidden_state,
+    const DecoderLayerConfig& config,
+    const DecoderLayerWeights& weights,
+    const LayerKvCache& cache,
+    std::size_t position);
 
 }  // namespace ember::architectures::qwen2
