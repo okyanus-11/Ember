@@ -2,7 +2,7 @@
 
 Ember is an open-source, local-first AI runtime built around an **independently implemented inference engine**. It is not an Ollama frontend, a llama.cpp wrapper, or a rebranded third-party runtime. The long-term product will offer a CLI, local API, SDKs, and an **optional browser-based Web UI**.
 
-> **Early development:** Ember currently has a C++20 CPU engine foundation, F32 tensor operations, an eager computation graph executor, a GGUF v3 metadata/descriptor reader, and F32 tensor decoding. It cannot run a complete language model yet.
+> **Early development:** Ember currently has a C++20 CPU engine foundation, F32 tensor operations, an eager computation graph executor, a GGUF v3 metadata/descriptor reader and F32 tensor decoding, a tested Qwen2 byte-level BPE tokenizer, last-dimension RMSNorm, and Qwen2-compatible RoPE. It cannot run a complete language model yet.
 
 ## Engineering constraints
 
@@ -15,8 +15,22 @@ Ember is an open-source, local-first AI runtime built around an **independently 
 
 - CMake 3.20 or newer
 - A C++20 compiler (GCC 10+, Clang 10+, or a recent MSVC)
+- ICU development libraries
+- PCRE2 8-bit development library and pkg-config (used by the Qwen2 pre-tokenizer)
 
-The current engine and tests have no third-party dependencies.
+On Arch Linux, install the build dependencies with:
+
+~~~sh
+sudo pacman -S --needed cmake gcc clang icu pcre2 pkgconf
+~~~
+
+On Ubuntu/Debian:
+
+~~~sh
+sudo apt-get install cmake build-essential libicu-dev libpcre2-dev pkg-config
+~~~
+
+ICU provides Unicode NFC normalization and PCRE2 executes the Qwen2 pre-tokenization pattern. BPE vocabulary lookup, byte mapping, merge ranking, encoding, and decoding are implemented by Ember. No external inference or tensor runtime is required.
 
 ## Build
 
@@ -35,7 +49,9 @@ For a debug build, replace Release with Debug. Set `-DBUILD_TESTING=OFF` to omit
 - **Matrix multiplication:** scalar 2D F32 `[M,K] × [K,N] → [M,N]`.
 - **Reduction and softmax:** whole-tensor sum and numerically stable 1D softmax with explicit edge-case behavior.
 - **Activations:** ReLU, SiLU, and exact GELU.
-- **Normalization:** 1D RMSNorm, with optional learned scale weights.
+- **Normalization:** 1D RMSNorm plus last-dimension RMSNorm for rank-1-or-higher activations, with optional shared learned scale weights.
+- **Rotary position embeddings:** Qwen2-compatible split-half RoPE for sequence/head tensors, including absolute position offsets.
+- **Tokenizer:** Ember-owned GPT-2 byte-level BPE with the Qwen2 pre-tokenizer, tested against synthetic GGUF metadata fixtures.
 - **Computation graph:** topologically ordered nodes for inputs, constants, existing tensor operators, and multiple outputs, executed through Ember's CPU kernels.
 - **GGUF v3 parser:** little-endian header, typed metadata and arrays, tensor descriptors, alignment, and bounds validation.
 - **F32 weight loading:** validated F32 payloads decode into Ember-owned tensors while preserving shape.
@@ -48,8 +64,8 @@ Quantized descriptors can be retained, but quantized block sizes, dequantization
 
 ## Not implemented yet
 
-- SentencePiece/Unigram and byte-level BPE tokenizers
-- A tested transformer architecture and end-to-end text generation
+- Other tokenizer families such as SentencePiece/Unigram, Llama, and WordPiece
+- Grouped-query causal attention, a complete tested transformer architecture, and end-to-end text generation
 - KV cache, sampler, model runtime/session lifecycle
 - Quantized tensor decoding and optimized CPU kernels
 - CUDA/Vulkan/Metal compute backends
@@ -59,5 +75,7 @@ Quantized descriptors can be retained, but quantized block sizes, dequantization
 ## Optional browser interface
 
 An optional local Web UI is a planned product goal. It will use HTML, CSS, and JavaScript, be served by Ember's local HTTP service, and communicate through Ember's public API. It will not contain inference logic and will not be required for CLI or engine use. Planned capabilities include browser chat, model management, generation settings, runtime/hardware monitoring, and logs. It is not implemented and is not an MVP prerequisite. See [the Web UI specification](docs/WEB_UI.md).
+
+The first architecture target is the Qwen2 decoder-only family, using Qwen2.5-0.5B-Instruct as the reference configuration. This is a development target, not a supported model claim; see [ADR 0004](docs/decisions/0004-qwen2-architecture.md).
 
 See [PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for the implementation checkpoint and [HANDOFF.md](HANDOFF.md) for the development constraints and next task.

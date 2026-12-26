@@ -6,7 +6,7 @@
 > **Owner:** `okyanus-11`  
 > **Default branch:** `main`  
 > **Project name:** Ember  
-> **Status at handoff update (2026-12-24):** The repository has a C++20 F32 CPU tensor engine, initial operators, an eager computation graph executor, a bounds-checked little-endian GGUF v3 metadata/descriptor reader, F32 tensor decoding, and a Qwen2 byte-level BPE tokenizer implementation. The tokenizer is present in the current HEAD but still needs build/test verification; transformer execution and end-to-end inference remain future work. An optional local browser-based Web UI is now an explicit long-term goal and is not implemented.
+> **Status at handoff update (2026-12-26):** The repository has a C++20 F32 CPU tensor engine, initial operators, an eager computation graph executor, a bounds-checked little-endian GGUF v3 metadata/descriptor reader, F32 tensor decoding, a tested Qwen2 byte-level BPE tokenizer, last-dimension RMSNorm, and Qwen2-compatible RoPE. The first architecture target is Qwen2, with Qwen2.5-0.5B-Instruct as the reference configuration. Grouped-query attention and full transformer execution remain future work. An optional local browser-based Web UI is a long-term goal and is not implemented.
 
 ---
 
@@ -48,7 +48,7 @@ C++20 is accepted for the inference core through ADR 0001. The remaining technic
 - **First platform:** Linux, with Arch Linux as the developer's first test environment.
 - **First model format:** GGUF, parsed by Ember's own code.
 - **First backend:** Ember CPU backend, initially scalar and portable; later SIMD-specialized kernels.
-- **First architecture:** choose one decoder-only transformer family with an accessible small GGUF test model. Record the decision before implementation.
+- **First architecture:** the Qwen2 decoder-only family, with Qwen2.5-0.5B-Instruct as the reference configuration. See [ADR 0004](docs/decisions/0004-qwen2-architecture.md). This is a development target, not a compatibility claim.
 - **GPU direction:** custom CUDA backend first, after CPU correctness; do not depend on PyTorch/Triton for production kernels.
 
 ### Management and interfaces
@@ -745,4 +745,4 @@ Read `HANDOFF.md` completely, inspect the current repository and Git state, and 
 
 Do not stop at planning. Select the next smallest meaningful task, implement it in the repository, add tests, run the tests, fix failures, and commit coherent working changes. Keep the project status and handoff current. If a task is too large, break it down and complete the first useful increment. Be honest about blockers and never claim untested work is complete.
 
-**Immediate next task:** restore a reliable build and verify the tokenizer implementation already present in HEAD. Fix the CMake warning helper so target variables expand correctly, fix the Qwen2 tokenizer source's lambda capture and the tokenizer test's `GgufMetadataArray` namespace references, and register both test executables with CTest. Run the complete engine and tokenizer suites (57 test cases), verify GCC and Clang when available, and restore green CI. Do not begin transformer implementation until this baseline is buildable and the tokenizer tests pass. The tokenizer must remain Ember-owned; do not add a third-party tokenizer runtime. After P0 is clean, proceed to tensor/transformer milestones in dependency order.
+**Immediate next task:** implement Ember-owned causal grouped-query attention for sequence tensors. Define and validate query/key/value tensor layouts, support multiple query heads per key/value head without duplicating K/V tensors, apply causal masking from absolute query positions (including an incremental-decoding offset), and compute scaled dot-product attention with a stable softmax. Add tiny numerical fixtures for masking, GQA head mapping, offsets, empty inputs, and invalid dimensions. Run the full engine and tokenizer suites under GCC and Clang. Do not begin full model loading or generation until this operator is independently tested. Preserve the first-target constraints in ADR 0004 and keep the scalar CPU path as the correctness reference.
