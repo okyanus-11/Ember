@@ -1,6 +1,7 @@
 #include "ember/formats/gguf.hpp"
 #include "ember/graph/graph.hpp"
 #include "ember/ops/activation.hpp"
+#include "ember/ops/attention.hpp"
 #include "ember/ops/elementwise.hpp"
 #include "ember/ops/matmul.hpp"
 #include "ember/ops/normalization.hpp"
@@ -435,6 +436,109 @@ void rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values() {
 
 
 
+
+void causal_attention_masks_future_keys() {
+    const ember::Tensor queries(ember::Shape{2, 1, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::Tensor keys(ember::Shape{2, 1, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::Tensor values(ember::Shape{2, 1, 2},
+        std::vector<float>{10.0F, 0.0F, 0.0F, 20.0F});
+    const ember::Tensor output = ember::ops::causal_attention(queries, keys, values);
+    CHECK(output.shape() == queries.shape());
+    check_near(output.at(0), 10.0F);
+    check_near(output.at(1), 0.0F);
+    const double later_weight = 1.0 / (1.0 + std::exp(-1.0 / std::sqrt(2.0)));
+    check_near(output.at(2), static_cast<float>(10.0 * (1.0 - later_weight)));
+    check_near(output.at(3), static_cast<float>(20.0 * later_weight));
+}
+
+void grouped_query_attention_maps_query_heads_to_shared_kv_heads() {
+    const ember::Tensor queries(ember::Shape{1, 4, 2},
+        std::vector<float>{1.0F, 0.0F, 1.0F, 0.0F, 1.0F, 0.0F, 1.0F, 0.0F});
+    const ember::Tensor keys(ember::Shape{1, 2, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::Tensor values(ember::Shape{1, 2, 2},
+        std::vector<float>{10.0F, 0.0F, 0.0F, 20.0F});
+    const ember::Tensor output = ember::ops::causal_attention(queries, keys, values);
+    CHECK(output.shape() == queries.shape());
+    for (std::size_t head = 0; head < 2; ++head) {
+        check_near(output.at(head * 2), 10.0F);
+        check_near(output.at(head * 2 + 1), 0.0F);
+    }
+    for (std::size_t head = 2; head < 4; ++head) {
+        check_near(output.at(head * 2), 0.0F);
+        check_near(output.at(head * 2 + 1), 20.0F);
+    }
+}
+
+void causal_attention_supports_incremental_position_offsets() {
+    const ember::Tensor queries(ember::Shape{1, 1, 2},
+        std::vector<float>{0.0F, 1.0F});
+    const ember::Tensor keys(ember::Shape{2, 1, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::Tensor values(ember::Shape{2, 1, 2},
+        std::vector<float>{10.0F, 0.0F, 0.0F, 20.0F});
+    const ember::Tensor output = ember::ops::causal_attention(queries, keys, values, 1);
+    const double later_weight = 1.0 / (1.0 + std::exp(-1.0 / std::sqrt(2.0)));
+    check_near(output.at(0), static_cast<float>(10.0 * (1.0 - later_weight)));
+    check_near(output.at(1), static_cast<float>(20.0 * later_weight));
+}
+
+void causal_attention_preserves_empty_query_sequences() {
+    const ember::Tensor queries(ember::Shape{0, 2, 4});
+    const ember::Tensor keys(ember::Shape{0, 1, 4});
+    const ember::Tensor values(ember::Shape{0, 1, 4});
+    const ember::Tensor output = ember::ops::causal_attention(queries, keys, values);
+    CHECK(output.shape() == queries.shape());
+    CHECK(output.empty());
+}
+
+void causal_attention_rejects_invalid_shapes_heads_positions_and_values() {
+    const ember::Tensor valid_queries(ember::Shape{1, 2, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::Tensor valid_keys(ember::Shape{1, 1, 2},
+        std::vector<float>{1.0F, 0.0F});
+    const ember::Tensor valid_values(ember::Shape{1, 1, 2},
+        std::vector<float>{2.0F, 3.0F});
+    const ember::Tensor invalid_rank(ember::Shape{1, 2}, std::vector<float>{1.0F, 0.0F});
+    const ember::Tensor invalid_query_heads(ember::Shape{1, 3, 2},
+        std::vector<float>{1.0F, 0.0F, 1.0F, 0.0F, 1.0F, 0.0F});
+    const ember::Tensor wrong_dim_keys(ember::Shape{1, 1, 4},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::Tensor wrong_value_shape(ember::Shape{1, 1, 1},
+        std::vector<float>{1.0F});
+    const ember::Tensor short_keys(ember::Shape{1, 1, 2},
+        std::vector<float>{1.0F, 0.0F});
+    const ember::Tensor two_queries(ember::Shape{2, 2, 2},
+        std::vector<float>{1, 0, 0, 1, 1, 0, 0, 1});
+    const ember::Tensor non_finite_query(ember::Shape{1, 2, 2},
+        std::vector<float>{1.0F, std::numeric_limits<float>::quiet_NaN(), 0.0F, 1.0F});
+
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::causal_attention(invalid_rank, valid_keys, valid_values);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::causal_attention(invalid_query_heads, valid_keys, valid_values);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::causal_attention(valid_queries, wrong_dim_keys, valid_values);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::causal_attention(valid_queries, valid_keys, wrong_value_shape);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::causal_attention(two_queries, short_keys, valid_values);
+    });
+    expect_throws<std::overflow_error>([&] {
+        (void)ember::ops::causal_attention(
+            valid_queries, valid_keys, valid_values, std::numeric_limits<std::size_t>::max());
+    });
+    expect_throws<std::domain_error>([&] {
+        (void)ember::ops::causal_attention(non_finite_query, valid_keys, valid_values);
+    });
+}
+
 void rope_rotates_split_half_pairs_at_the_requested_position() {
     const ember::Tensor input(ember::Shape{1, 1, 4},
         std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
@@ -801,7 +905,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 53> tests{{
+    const std::array<TestCase, 58> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -840,6 +944,11 @@ int main() {
         {"RoPE uses absolute position offsets without mutation", rope_uses_absolute_position_offset_without_mutating_input},
         {"RoPE preserves empty sequence shape", rope_preserves_empty_sequence_shape},
         {"RoPE rejects invalid shapes and parameters", rope_rejects_invalid_shapes_parameters_and_position_overflow},
+        {"causal attention masks future keys", causal_attention_masks_future_keys},
+        {"grouped-query attention maps shared KV heads", grouped_query_attention_maps_query_heads_to_shared_kv_heads},
+        {"causal attention supports incremental offsets", causal_attention_supports_incremental_position_offsets},
+        {"causal attention preserves empty query sequences", causal_attention_preserves_empty_query_sequences},
+        {"causal attention rejects invalid inputs", causal_attention_rejects_invalid_shapes_heads_positions_and_values},
         {"graph composes elementwise and softmax operators", graph_composes_elementwise_and_softmax_operators},
         {"graph executes matrix multiplication", graph_executes_matrix_multiplication},
         {"graph executes weighted RMSNorm", graph_executes_weighted_rms_norm},

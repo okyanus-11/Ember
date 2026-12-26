@@ -9,6 +9,7 @@ pkg_check_modules(PCRE2 REQUIRED IMPORTED_TARGET libpcre2-8)
 
 add_library(ember_engine STATIC
     engine/src/activation.cpp
+    engine/src/attention.cpp
     engine/src/elementwise.cpp
     engine/src/graph.cpp
     engine/src/gguf.cpp
