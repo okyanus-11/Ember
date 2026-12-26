@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-26  
 **Repository:** https://github.com/okyanus-11/Ember  
 **Primary branch:** **main**  
-**Current state:** The C++20 CPU foundation includes an owning F32 tensor, scalar operators, an eager graph executor, a bounds-checked GGUF v3 metadata/descriptor parser with F32 payload decoding, a tested Ember-owned Qwen2 byte-level BPE tokenizer, last-dimension RMSNorm, and Qwen2-compatible RoPE. The first target architecture has been selected, but transformer execution and end-to-end model inference are not implemented. An optional local browser-based Web UI remains a documented future feature.
+**Current state:** The C++20 CPU foundation includes an owning F32 tensor, scalar operators, an eager graph executor, a bounds-checked GGUF v3 metadata/descriptor parser with F32 payload decoding, a tested Ember-owned Qwen2 byte-level BPE tokenizer, last-dimension RMSNorm, Qwen2-compatible RoPE, and causal grouped-query attention. The first target architecture has been selected, but transformer execution and end-to-end model inference are not implemented. An optional local browser-based Web UI remains a documented future feature.
 
 ## Current checkpoint
 
@@ -28,7 +28,7 @@
 - [x] Tensor descriptor alignment, dimension, and payload-bound validation
 - [x] F32 GGUF payload decoding into Ember-owned Tensor storage
 - [x] Qwen2 byte-level BPE tokenizer builds and all 13 tokenizer tests pass
-- [ ] Causal grouped-query attention (GQA)
+- [x] Causal grouped-query attention (GQA), including head mapping and incremental position offsets
 - [ ] First complete Qwen2 decoder block and architecture-level tests
 - [ ] KV cache and sampler
 - [ ] End-to-end CPU text generation from a real GGUF model
@@ -41,6 +41,7 @@
 
 ## Recent implementation commits
 
+- `53eaf81` — causal grouped-query attention and validation fixtures
 - `9f903f6` — Qwen2-compatible RoPE and initial architecture decision
 - `9f3c86d` — last-dimension RMSNorm
 - `ef5345f` — restored CMake, tokenizer, and SHA-256 GitHub Actions build
@@ -58,6 +59,7 @@
 - `relu`, `silu`, and `gelu` apply elementwise.
 - `rms_norm` normalizes a 1D vector; `rms_norm_last_dim` normalizes each innermost row of a rank-1-or-higher tensor. Both support optional learned scale weights and validate their inputs.
 - `apply_rope` applies Qwen2-compatible split-half rotary embeddings to tensors shaped `[sequence, heads, head_dimension]`. It accepts an absolute position offset so the same operation can be used for prompt processing and incremental decoding.
+- `causal_attention` accepts queries shaped `[query_sequence, query_heads, head_dimension]` and keys/values shaped `[key_sequence, kv_heads, head_dimension]`. It maps contiguous query-head groups to shared KV heads without copying K/V tensors, applies the causal mask using absolute query positions, and uses a max-shifted softmax. The key/value sequence must start at absolute position zero and include all query positions; a general paged or sliding KV cache is not implemented.
 - The Qwen2 tokenizer implements the reversible byte-to-Unicode mapping, ranked BPE merges, special-token segmentation, byte fallback, and decoding. ICU is used for NFC normalization and PCRE2 for the Unicode-aware pre-tokenizer regex; neither is an inference runtime.
 
 ### Computation graph
@@ -92,20 +94,20 @@
 
 ## Validation
 
-**Latest verified implementation commit:** `9f903f6a73c2c61211b12ddf06bffb4c74986c215a6813fc6f61aa4cf2612ace`
+**Latest verified implementation commit:** `53eaf81bdef70a71cd56bdd808f6cd4d7e025a7d111d1f157d78018090aaf11c`
 
-GitHub Actions run [#51907951192](https://github.com/okyanus-11/Ember/actions/runs/51907951192) completed successfully on both GCC and Clang. Each job completed SHA-256 checkout, CMake configuration, build, and both CTest targets:
+GitHub Actions run [#51908320998](https://github.com/okyanus-11/Ember/actions/runs/51908320998) completed successfully on both GCC and Clang. Each job completed SHA-256 checkout, CMake configuration, build, and both CTest targets:
 
 | Compiler | Engine test executable | Tokenizer test executable | CTest |
 |---|---:|---:|---:|
-| GCC | 53/53 cases | 13/13 cases | 2/2 passed |
-| Clang | 53/53 cases | 13/13 cases | 2/2 passed |
+| GCC | 58/58 cases | 13/13 cases | 2/2 passed |
+| Clang | 58/58 cases | 13/13 cases | 2/2 passed |
 
-**66 test cases are registered across the two in-repository test executables.** The test executables return failure if any individual case fails. Local compilation was not performed in this environment; these results are from GitHub Actions.
+**71 test cases are registered across the two in-repository test executables.** The test executables return failure if any individual case fails. Local compilation was not performed in this environment; these results are from GitHub Actions.
 
 ## Known limitations
 
-- No grouped-query attention, causal attention kernel, Qwen2 decoder block, transformer architecture, KV cache, sampler, or text-generation loop exists yet.
+- No complete Qwen2 decoder block, transformer architecture, persistent KV cache, sampler, or text-generation loop exists yet. The attention operator is a stateless reference kernel and does not retain keys/values between calls.
 - GGUF support is v3 little-endian metadata/descriptors plus F32 payload decoding. The reference Qwen2.5-0.5B-Instruct checkpoint is published with BF16 weights; BF16/F16 and supported quantized decoding are not implemented.
 - The tokenizer is currently limited to the GPT-2 byte-level BPE plus Qwen2 pre-tokenizer metadata contract. SentencePiece/Unigram, Llama-specific, WordPiece, and other tokenizer families are not supported.
 - Graph execution is eager and stores intermediate tensors; no memory planner, graph optimizer, operator fusion, batching, or multithreading exists.
@@ -114,13 +116,12 @@ GitHub Actions run [#51907951192](https://github.com/okyanus-11/Ember/actions/ru
 
 ## Next task
 
-Implement and test Ember-owned **causal grouped-query attention** as an independent CPU operator:
+Implement and test Ember-owned **linear projections and the Qwen2 SwiGLU MLP**:
 
-1. Define explicit tensor layouts for queries, keys, and values and validate all dimensions.
-2. Map query heads to key/value heads without materializing duplicated key/value tensors.
-3. Apply the causal mask using absolute query positions, including an offset for incremental decoding.
-4. Compute scaled dot-product scores and a numerically stable softmax in the scalar CPU reference path.
-5. Add synthetic numerical tests for causal behavior, multiple query heads per KV head, position offsets, empty sequences, and invalid dimensions.
-6. Run all engine and tokenizer tests under GCC and Clang and keep CI green.
+1. Add a generic rank-2 linear projection for sequence activations and output-by-input weight matrices, with an optional bias vector.
+2. Add a shape-checked SwiGLU operation that computes SiLU(gate) multiplied elementwise by up.
+3. Test numerical results, bias handling, shape validation, empty sequences, and non-finite behavior where applicable.
+4. Keep all arithmetic in the scalar CPU engine and run the complete engine/tokenizer test suites under GCC and Clang.
+5. Once those primitives pass, compose a standalone Qwen2 feed-forward sublayer with pre/post RMSNorm and residual wiring in a later increment.
 
-Do not start weight loading or end-to-end generation until the attention operator is verified. Keep the operation generic; do not hard-code the reference model's 14 query heads, 2 KV heads, or 896-wide hidden size.
+Keep tensor operations generic; do not hard-code the reference model's dimensions. Do not claim a complete decoder layer or model support until the full attention and feed-forward paths are integrated and tested.

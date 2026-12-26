@@ -51,6 +51,7 @@ For a debug build, replace Release with Debug. Set `-DBUILD_TESTING=OFF` to omit
 - **Activations:** ReLU, SiLU, and exact GELU.
 - **Normalization:** 1D RMSNorm plus last-dimension RMSNorm for rank-1-or-higher activations, with optional shared learned scale weights.
 - **Rotary position embeddings:** Qwen2-compatible split-half RoPE for sequence/head tensors, including absolute position offsets.
+- **Attention:** scalar causal scaled dot-product attention with grouped-query head sharing and incremental-decoding position offsets.
 - **Tokenizer:** Ember-owned GPT-2 byte-level BPE with the Qwen2 pre-tokenizer, tested against synthetic GGUF metadata fixtures.
 - **Computation graph:** topologically ordered nodes for inputs, constants, existing tensor operators, and multiple outputs, executed through Ember's CPU kernels.
 - **GGUF v3 parser:** little-endian header, typed metadata and arrays, tensor descriptors, alignment, and bounds validation.
@@ -65,7 +66,7 @@ Quantized descriptors can be retained, but quantized block sizes, dequantization
 ## Not implemented yet
 
 - Other tokenizer families such as SentencePiece/Unigram, Llama, and WordPiece
-- Grouped-query causal attention, a complete tested transformer architecture, and end-to-end text generation
+- A complete tested transformer architecture and end-to-end text generation
 - KV cache, sampler, model runtime/session lifecycle
 - Quantized tensor decoding and optimized CPU kernels
 - CUDA/Vulkan/Metal compute backends
