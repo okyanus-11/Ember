@@ -33,6 +33,8 @@
 
 namespace {
 
+ember::architectures::qwen2::DecoderLayerWeights make_identity_qwen2_decoder_weights();
+
 struct GgufFixtureOptions {
     std::uint32_t version{3};
     std::uint32_t alignment{32};
