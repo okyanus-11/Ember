@@ -21,4 +21,9 @@ struct LoadedGgufModel final {
 /// mismatches are reported as exceptions; partial models are never returned.
 [[nodiscard]] LoadedGgufModel load_gguf_model(std::span<const std::byte> bytes);
 
+/// Load from an already parsed GGUF descriptor set, allowing tokenizer and
+/// model weights to share one bounds-checked parse.
+[[nodiscard]] LoadedGgufModel load_gguf_model(
+    const formats::GgufFile& file, std::span<const std::byte> bytes);
+
 }  // namespace ember::architectures::qwen2
