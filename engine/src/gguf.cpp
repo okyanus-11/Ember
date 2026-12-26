@@ -2,6 +2,7 @@
 
 #include <array>
 #include <bit>
+#include <cmath>
 #include <limits>
 #include <string>
 #include <unordered_set>
@@ -283,6 +284,9 @@ Tensor GgufFile::load_f32_tensor(
             const std::size_t block_offset = block * block_bytes;
             const float scale = std::bit_cast<float>(
                 f16_to_f32_bits(read_u16_le(payload, block_offset)));
+            if (!std::isfinite(scale)) {
+                throw GgufError("GGUF Q4_0 block scale must be finite");
+            }
             for (std::size_t pair = 0; pair < block_elements / 2; ++pair) {
                 const std::uint8_t packed = std::to_integer<std::uint8_t>(
                     payload[block_offset + 2U + pair]);

@@ -1478,14 +1478,14 @@ void gguf_parser_decodes_q4_0_packed_nibbles() {
 }
 
 
-void gguf_parser_decodes_q4_0_multiple_blocks_and_zero_scale() {
+void gguf_parser_decodes_q4_0_multiple_blocks_signed_and_zero_scales() {
     GgufFixtureOptions options;
     options.tensor_type = 2;
     options.dimension_count = 1;
-    options.dimensions = ember::Shape{64};
+    options.dimensions = ember::Shape{96};
     options.use_raw_tensor_payload = true;
 
-    // First block: d=0.5, low nibble 8 -> 0, high nibble 9 -> +0.5.
+    // First block: d=+0.5, low nibble 8 -> 0, high nibble 9 -> +0.5.
     options.raw_tensor_payload = {0x00, 0x38};
     for (std::size_t i = 0; i < 16; ++i) options.raw_tensor_payload.push_back(0x98);
 
@@ -1494,16 +1494,23 @@ void gguf_parser_decodes_q4_0_multiple_blocks_and_zero_scale() {
     options.raw_tensor_payload.push_back(0x00);
     for (std::size_t i = 0; i < 16; ++i) options.raw_tensor_payload.push_back(0xff);
 
+    // Third block: d=-0.5 verifies that a signed block scale is preserved.
+    options.raw_tensor_payload.push_back(0x00);
+    options.raw_tensor_payload.push_back(0xb8);
+    for (std::size_t i = 0; i < 16; ++i) options.raw_tensor_payload.push_back(0x98);
+
     const auto bytes = make_gguf_fixture(options);
     const auto file = ember::formats::GgufParser::parse(bytes);
-    CHECK(file.tensor("weight").byte_size == 36U);
+    CHECK(file.tensor("weight").byte_size == 54U);
     const ember::Tensor decoded = file.load_f32_tensor(bytes, "weight");
-    CHECK(decoded.shape() == ember::Shape({64}));
+    CHECK(decoded.shape() == ember::Shape({96}));
     for (std::size_t i = 0; i < 16; ++i) {
         CHECK(decoded.at(i) == 0.0F);
         CHECK(decoded.at(i + 16) == 0.5F);
         CHECK(decoded.at(i + 32) == 0.0F);
         CHECK(decoded.at(i + 48) == 0.0F);
+        CHECK(decoded.at(i + 64) == 0.0F);
+        CHECK(decoded.at(i + 80) == -0.5F);
     }
 }
 
@@ -1514,6 +1521,19 @@ void gguf_parser_keeps_q4_k_tensor_decoding_unsupported() {
     const auto file = ember::formats::GgufParser::parse(bytes);
     expect_throws<ember::formats::GgufError>([&] {
         (void)file.load_f32_tensor(bytes, "weight");
+    });
+
+    GgufFixtureOptions invalid_scale;
+    invalid_scale.tensor_type = 2;
+    invalid_scale.dimension_count = 1;
+    invalid_scale.dimensions = ember::Shape{32};
+    invalid_scale.use_raw_tensor_payload = true;
+    invalid_scale.raw_tensor_payload = {0x00, 0x7c};
+    for (std::size_t i = 0; i < 16; ++i) invalid_scale.raw_tensor_payload.push_back(0x88);
+    const auto invalid_bytes = make_gguf_fixture(invalid_scale);
+    const auto invalid_file = ember::formats::GgufParser::parse(invalid_bytes);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)invalid_file.load_f32_tensor(invalid_bytes, "weight");
     });
 }
 
@@ -1618,7 +1638,7 @@ int main() {
         {"GGUF parser decodes F16 subnormals and special values", gguf_parser_decodes_f16_to_f32_with_subnormals_and_special_values},
         {"GGUF parser decodes BF16 subnormals and special values", gguf_parser_decodes_bf16_to_f32_with_subnormals_and_special_values},
         {"GGUF parser decodes Q4_0 packed nibbles", gguf_parser_decodes_q4_0_packed_nibbles},
-        {"GGUF parser decodes Q4_0 multiple blocks and zero scale", gguf_parser_decodes_q4_0_multiple_blocks_and_zero_scale},
+        {"GGUF parser decodes Q4_0 multiple blocks signed and zero scales", gguf_parser_decodes_q4_0_multiple_blocks_signed_and_zero_scales},
         {"GGUF parser keeps Q4_K decoding unsupported", gguf_parser_keeps_q4_k_tensor_decoding_unsupported},
     }};
 
