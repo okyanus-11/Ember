@@ -2,7 +2,7 @@
 
 Ember is an open-source, local-first AI runtime built around an **independently implemented inference engine**. It is not an Ollama frontend, a llama.cpp wrapper, or a rebranded third-party runtime. The long-term product will offer a CLI, local API, SDKs, and an **optional browser-based Web UI**.
 
-> **Early development:** Ember has a C++20 CPU engine, a tested Qwen2 tokenizer, GGUF v3 parsing with F32/F16/BF16 and Q4_0-to-F32 tensor conversion, and a synthetic-weight Qwen2 prefill forward path that returns logits. Real GGUF checkpoint loading, quantized formats other than Q4_0, KV caching, and text generation are not implemented yet.
+> **Early development:** Ember has a C++20 CPU engine, a tested Qwen2 tokenizer, GGUF v3 parsing with F32/F16/BF16 and Q4_0-to-F32 tensor conversion, and a synthetic-weight Qwen2 prefill forward path that returns logits. A Qwen2 GGUF loader now maps supported tensors into Ember-owned weights and is tested with a synthetic checkpoint; a published checkpoint has not yet been validated. KV caching and text generation are not implemented yet.
 
 ## Engineering constraints
 
@@ -62,18 +62,18 @@ For a debug build, replace Release with Debug. Set `-DBUILD_TESTING=OFF` to omit
 - **Tokenizer:** Ember-owned GPT-2 byte-level BPE with the Qwen2 pre-tokenizer, tested against synthetic GGUF metadata fixtures.
 - **Computation graph:** topologically ordered nodes for inputs, constants, existing tensor operators, and multiple outputs, executed through Ember's CPU kernels.
 - **GGUF v3 parser:** little-endian header, typed metadata and arrays, tensor descriptors, alignment, and bounds validation.
-- **GGUF tensor conversion:** validated F32, IEEE F16, and BF16 payloads decode to Ember-owned F32 tensors with shape and payload-size checks.
+- **GGUF tensor conversion:** validated F32, IEEE F16, BF16, and Q4_0 payloads decode to Ember-owned F32 tensors with shape, row-alignment, and payload-size checks.\n- **Qwen2 GGUF loader:** validates Qwen2 architecture metadata and all required tensor descriptors, maps embeddings/attention/MLP/norm weights, handles tied or separate output heads, and preflights shapes before decoding weights. Synthetic fixture tests exercise loading and a forward pass.
 
 ## GGUF support boundary
 
 The current reader supports **little-endian GGUF version 3**. It parses metadata and tensor descriptors, validates tensor data ranges, and converts F32, F16, BF16, and Q4_0 payloads into Ember-owned F32 tensors. Q4_0 uses 32-value blocks with strict per-row block alignment and finite F16 scales.
 
-Other quantized block formats, tensor-name-to-Qwen2 weight mapping, and complete model loading are not implemented yet. Do not treat the dtype decoder as full GGUF model support.
+Other quantized block formats and sharded files are not supported. The Qwen2 loader is tested only with a synthetic checkpoint; a published real checkpoint and reference-logit comparison are still required before claiming model compatibility.
 
 ## Not implemented yet
 
 - Other tokenizer families such as SentencePiece/Unigram, Llama, and WordPiece
-- Real GGUF-backed Qwen2 inference and end-to-end text generation
+- Persistent KV cache, sampler, and end-to-end text generation from a published GGUF checkpoint
 - Persistent KV cache, sampler, model runtime/session lifecycle
 - Additional quantized formats beyond Q4_0 and optimized CPU kernels
 - CUDA/Vulkan/Metal compute backends
