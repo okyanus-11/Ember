@@ -66,4 +66,13 @@ if(BUILD_TESTING)
     set_target_properties(ember_tokenizer_tests PROPERTIES CXX_EXTENSIONS OFF)
     ember_enable_warnings(ember_tokenizer_tests)
     add_test(NAME ember_tokenizer_tests COMMAND ember_tokenizer_tests)
+
+    add_executable(ember_qwen2_loader_tests
+        tests/engine/test_qwen2_gguf_loader.cpp
+    )
+    target_link_libraries(ember_qwen2_loader_tests PRIVATE Ember::Engine)
+    target_compile_features(ember_qwen2_loader_tests PRIVATE cxx_std_20)
+    set_target_properties(ember_qwen2_loader_tests PROPERTIES CXX_EXTENSIONS OFF)
+    ember_enable_warnings(ember_qwen2_loader_tests)
+    add_test(NAME ember_qwen2_loader_tests COMMAND ember_qwen2_loader_tests)
 endif()
