@@ -33,6 +33,13 @@ add_library(ember_engine STATIC
 )
 add_library(Ember::Engine ALIAS ember_engine)
 
+add_executable(ember
+    tools/ember.cpp
+)
+target_link_libraries(ember PRIVATE Ember::Engine)
+target_compile_features(ember PRIVATE cxx_std_20)
+set_target_properties(ember PROPERTIES CXX_EXTENSIONS OFF)
+
 target_include_directories(ember_engine
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/engine/include>
