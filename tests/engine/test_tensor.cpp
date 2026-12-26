@@ -462,7 +462,7 @@ void qwen2_mlp_supports_projection_biases() {
         ember::Tensor(ember::Shape{1}, std::vector<float>{-0.5F}),
         ember::Tensor(ember::Shape{1}, std::vector<float>{1.0F})};
     const ember::Tensor output = ember::architectures::qwen2::mlp(input, weights);
-    const double activated = 1.5 / (1.0 + std::exp(-1.5));
+    const double activated = (1.5 * 1.5) / (1.0 + std::exp(-1.5));
     check_near(output.at(0), static_cast<float>(1.0 + 3.0 * activated));
 }
 
