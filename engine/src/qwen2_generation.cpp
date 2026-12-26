@@ -28,7 +28,9 @@ std::vector<std::uint32_t> generate_greedy(
         const std::uint32_t next_token = sampling::greedy_sample(logits);
         if (eos_token_id.has_value() && next_token == *eos_token_id) break;
         generated.push_back(next_token);
-        logits = forward_token_logits(next_token, config, weights, cache);
+        if (index + 1 < max_new_tokens) {
+            logits = forward_token_logits(next_token, config, weights, cache);
+        }
     }
     return generated;
 }
