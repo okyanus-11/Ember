@@ -157,10 +157,10 @@ LoadedGgufModel load_gguf_model(const std::span<const std::byte> bytes) {
     const auto embedding = std::find_if(file.tensors.begin(), file.tensors.end(),
         [](const formats::GgufTensorInfo& info) { return info.name == "token_embd.weight"; });
     if (embedding == file.tensors.end() || embedding->dimensions.size() != 2
-        || embedding->dimensions[0] == 0 || embedding->dimensions[1] != hidden_size) {
+        || embedding->dimensions[0] != hidden_size || embedding->dimensions[1] == 0) {
         throw formats::GgufError("Qwen2 token_embd.weight dimensions do not match architecture metadata");
     }
-    const std::size_t vocabulary_size = embedding->dimensions[0];
+    const std::size_t vocabulary_size = embedding->dimensions[1];
 
     LoadedGgufModel loaded;
     loaded.config.decoder_layer = DecoderLayerConfig{
