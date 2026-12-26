@@ -44,6 +44,8 @@ public:
 
     [[nodiscard]] std::size_t vocabulary_size() const noexcept;
     [[nodiscard]] const std::string& model_name() const noexcept;
+    [[nodiscard]] std::optional<std::uint32_t> bos_token_id() const noexcept;
+    [[nodiscard]] std::optional<std::uint32_t> eos_token_id() const noexcept;
 
 private:
     struct SpecialToken final {
