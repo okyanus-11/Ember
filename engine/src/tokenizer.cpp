@@ -298,6 +298,12 @@ Qwen2BpeTokenizer Qwen2BpeTokenizer::from_gguf(const formats::GgufFile& file) {
         throw TokenizerError("failed to compile Qwen2 pre-tokenizer regex at byte "
             + std::to_string(error_offset) + " (PCRE2 error " + std::to_string(error_code) + ")");
     }
+    if (const auto found = file.metadata.find("tokenizer.ggml.add_bos_token");
+        found != file.metadata.end()) {
+        const auto* flag = std::get_if<bool>(&found->second);
+        if (flag == nullptr) throw TokenizerError("tokenizer.ggml.add_bos_token must be a boolean");
+        tokenizer.add_bos_ = *flag;
+    }
     tokenizer.pretokenizer_regex_ = std::shared_ptr<void>(code, RegexDeleter{});
     return tokenizer;
 }
@@ -528,6 +534,10 @@ std::optional<std::uint32_t> Qwen2BpeTokenizer::bos_token_id() const noexcept {
 
 std::optional<std::uint32_t> Qwen2BpeTokenizer::eos_token_id() const noexcept {
     return eos_id_;
+}
+
+bool Qwen2BpeTokenizer::adds_bos() const noexcept {
+    return add_bos_;
 }
 
 }  // namespace ember::tokenizer

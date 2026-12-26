@@ -127,6 +127,13 @@ void optionally_adds_bos_and_eos_ids() {
     CHECK(ids == (std::vector<std::uint32_t>{17, 7, 16}));
 }
 
+void bos_is_added_only_when_gguf_requests_it() {
+    auto fixture = make_qwen2_fixture();
+    CHECK(!ember::tokenizer::Qwen2BpeTokenizer::from_gguf(fixture).adds_bos());
+    fixture.metadata.emplace("tokenizer.ggml.add_bos_token", true);
+    CHECK(ember::tokenizer::Qwen2BpeTokenizer::from_gguf(fixture).adds_bos());
+}
+
 void rejects_requested_missing_bos_or_eos_ids() {
     auto fixture = make_qwen2_fixture();
     fixture.metadata.erase("tokenizer.ggml.bos_token_id");
@@ -216,6 +223,7 @@ int main() {
         {"normalizes Unicode to NFC", normalizes_unicode_to_nfc_before_byte_bpe},
         {"recognizes special tokens", recognizes_special_tokens_inside_normal_text},
         {"adds optional BOS and EOS", optionally_adds_bos_and_eos_ids},
+        {"adds BOS only when requested", bos_is_added_only_when_gguf_requests_it},
         {"rejects missing requested special IDs", rejects_requested_missing_bos_or_eos_ids},
         {"decodes normal and special tokens", decodes_ordinary_and_special_tokens},
         {"uses byte fallback", uses_byte_fallback_for_unrepresented_bytes},

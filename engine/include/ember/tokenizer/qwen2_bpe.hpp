@@ -46,6 +46,9 @@ public:
     [[nodiscard]] const std::string& model_name() const noexcept;
     [[nodiscard]] std::optional<std::uint32_t> bos_token_id() const noexcept;
     [[nodiscard]] std::optional<std::uint32_t> eos_token_id() const noexcept;
+    /// True only when GGUF sets tokenizer.ggml.add_bos_token. A file may define
+    /// a BOS ID without wanting it prepended (Qwen2 does).
+    [[nodiscard]] bool adds_bos() const noexcept;
 
 private:
     struct SpecialToken final {
@@ -70,6 +73,7 @@ private:
     std::unordered_set<std::uint32_t> special_ids_;
     std::vector<SpecialToken> special_tokens_;
     std::optional<std::uint32_t> bos_id_;
+    bool add_bos_{false};
     std::optional<std::uint32_t> eos_id_;
     std::optional<std::uint32_t> unknown_id_;
     std::array<std::string, 256> byte_alphabet_{};

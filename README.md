@@ -2,7 +2,7 @@
 
 Ember is an open-source, local-first AI runtime built around an **independently implemented inference engine**. It is not an Ollama frontend, a llama.cpp wrapper, or a rebranded third-party runtime. The long-term product will offer a CLI, local API, SDKs, and an **optional browser-based Web UI**.
 
-> **Early development:** Ember has a C++20 CPU engine, a tested Qwen2 tokenizer, GGUF v3 parsing with F32/F16/BF16 and Q4_0-to-F32 tensor conversion, and a synthetic-weight Qwen2 prefill forward path that returns logits. A Qwen2 GGUF loader maps supported tensors into Ember-owned weights. Incremental decoding, a per-layer KV cache, greedy sampling, and token-ID generation are implemented and tested with synthetic weights/files. A combined checkpoint API now loads the model and tokenizer from one GGUF parse, and tokenizer-aware greedy text generation is implemented. A published checkpoint has not yet been validated. A minimal native CLI now supports model inspection and greedy prompt completion.
+> **Early development:** Ember has a C++20 CPU engine, a tested Qwen2 tokenizer, GGUF v3 parsing with F32/F16/BF16/Q4_0/Q8_0-to-F32 tensor conversion, and a synthetic-weight Qwen2 prefill forward path that returns logits. A Qwen2 GGUF loader maps supported tensors into Ember-owned weights. Incremental decoding, a per-layer KV cache, greedy sampling, and token-ID generation are implemented and tested with synthetic weights/files. A combined checkpoint API now loads the model and tokenizer from one GGUF parse, and tokenizer-aware greedy text generation is implemented. A published checkpoint has not yet been validated. A minimal native CLI now supports model inspection and greedy prompt completion.
 
 ## Engineering constraints
 
@@ -49,9 +49,10 @@ The native `ember` executable currently provides experimental Qwen2 checkpoint i
 ~~~sh
 ./build/ember inspect /path/to/model.gguf
 ./build/ember run /path/to/model.gguf "Write a short greeting." --max-new-tokens 64
+./build/ember chat /path/to/model.gguf --temperature 0.7 --top-p 0.9
 ~~~
 
-The CLI loads the complete model and tokenizer into memory. Real published-checkpoint compatibility has not yet been verified, and the current run command does not apply an instruction/chat template automatically.
+The CLI loads the complete model and tokenizer into memory. Real published-checkpoint compatibility has not yet been verified, `run` is raw completion, while `chat` applies the Qwen2.5 ChatML layout (not a general template engine). Both stream output and accept `--temperature`, `--top-k`, `--top-p` and `--seed`; decoding is greedy by default. BOS is added only when the GGUF sets `tokenizer.ggml.add_bos_token`. Q8_0 tensors are also converted to F32.
 
 ## Current engine
 
@@ -80,7 +81,7 @@ The CLI loads the complete model and tokenizer into memory. Real published-check
 
 ## GGUF support boundary
 
-The current reader supports **little-endian GGUF version 3**. It parses metadata and tensor descriptors, validates tensor data ranges, and converts F32, F16, BF16, and Q4_0 payloads into Ember-owned F32 tensors. Q4_0 uses 32-value blocks with strict per-row block alignment and finite F16 scales.
+The current reader supports **little-endian GGUF version 3**. It parses metadata and tensor descriptors, validates tensor data ranges, and converts F32, F16, BF16, Q4_0, and Q8_0 payloads into Ember-owned F32 tensors. Q4_0 uses 32-value blocks with strict per-row block alignment and finite F16 scales.
 
 Other quantized block formats and sharded files are not supported. The Qwen2 loader is tested only with a synthetic checkpoint; a published real checkpoint and reference-logit comparison are still required before claiming model compatibility.
 
@@ -89,7 +90,7 @@ Other quantized block formats and sharded files are not supported. The Qwen2 loa
 - Other tokenizer families such as SentencePiece/Unigram, Llama, and WordPiece
 - End-to-end validation with a published GGUF checkpoint
 - Model registry/downloader, model lifecycle management, and persistent multi-session runtime
-- Additional quantized formats beyond Q4_0 and optimized CPU kernels
+- Additional quantized formats beyond Q4_0 and Q8_0 and optimized CPU kernels
 - CUDA/Vulkan/Metal compute backends
 - Model downloader/registry, API, and SDKs
 - Optional browser-based Web UI (HTML/CSS/JavaScript; planned, not implemented)

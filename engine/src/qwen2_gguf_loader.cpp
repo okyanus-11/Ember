@@ -52,7 +52,7 @@ template <typename T>
     if (found == file.tensors.end()) {
         throw formats::GgufError("missing required Qwen2 tensor: " + name);
     }
-    if (found->type != 0 && found->type != 1 && found->type != 2 && found->type != 30) {
+    if (found->type != 0 && found->type != 1 && found->type != 2 && found->type != 8 && found->type != 30) {
         throw formats::GgufError("unsupported GGUF tensor type for Qwen2 tensor: " + name);
     }
     return *found;

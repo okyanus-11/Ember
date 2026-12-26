@@ -117,6 +117,10 @@ private:
         block_elements = 32;
         bytes_per_block = 18;
         break;
+    case 8:  // Q8_0: an F16 scale plus 32 signed bytes.
+        block_elements = 32;
+        bytes_per_block = 34;
+        break;
     default:
         return std::nullopt;
     }
@@ -264,8 +268,8 @@ std::span<const std::byte> GgufFile::tensor_data(
 Tensor GgufFile::load_f32_tensor(
     std::span<const std::byte> source, std::string_view name) const {
     const auto& info = tensor(name);
-    if (info.type != 0 && info.type != 1 && info.type != 30 && info.type != 2) {
-        throw GgufError("GGUF tensor decoding supports F32, F16, BF16, and Q4_0 only");
+    if (info.type != 0 && info.type != 1 && info.type != 30 && info.type != 2 && info.type != 8) {
+        throw GgufError("GGUF tensor decoding supports F32, F16, BF16, Q4_0, and Q8_0 only");
     }
 
     const auto payload = tensor_data(source, name);
@@ -295,6 +299,29 @@ Tensor GgufFile::load_f32_tensor(
                 values[block * block_elements + pair] = static_cast<float>(low) * scale;
                 values[block * block_elements + pair + block_elements / 2] =
                     static_cast<float>(high) * scale;
+            }
+        }
+        return Tensor(info.dimensions, std::move(values));
+    }
+    if (info.type == 8) {
+        constexpr std::size_t block_elements = 32;
+        constexpr std::size_t block_bytes = 34;
+        const std::size_t element_count = checked_elements(info.dimensions);
+        if (element_count % block_elements != 0
+            || payload.size() != (element_count / block_elements) * block_bytes) {
+            throw GgufError("GGUF Q8_0 payload size does not match its tensor dimensions");
+        }
+        std::vector<float> values(element_count);
+        for (std::size_t block = 0; block < element_count / block_elements; ++block) {
+            const std::size_t block_offset = block * block_bytes;
+            const float scale = std::bit_cast<float>(
+                f16_to_f32_bits(read_u16_le(payload, block_offset)));
+            if (!std::isfinite(scale)) throw GgufError("GGUF Q8_0 block scale must be finite");
+            for (std::size_t index = 0; index < block_elements; ++index) {
+                const auto quantized = std::to_integer<std::uint8_t>(
+                    payload[block_offset + 2U + index]);
+                values[block * block_elements + index] =
+                    static_cast<float>(std::bit_cast<std::int8_t>(quantized)) * scale;
             }
         }
         return Tensor(info.dimensions, std::move(values));
@@ -400,9 +427,9 @@ GgufFile GgufParser::parse(std::span<const std::byte> bytes) {
         }
         const std::size_t elements = checked_elements(info.dimensions);
         info.type = cursor.u32();
-        if (info.type == 2U
+        if ((info.type == 2U || info.type == 8U)
             && (info.dimensions.empty() || info.dimensions.front() % 32U != 0U)) {
-            throw GgufError("GGUF Q4_0 fastest tensor dimension must be divisible by 32");
+            throw GgufError("GGUF quantized fastest tensor dimension must be divisible by 32");
         }
         info.offset = cursor.u64();
         if (info.offset % file.alignment != 0) throw GgufError("GGUF tensor offset is misaligned");

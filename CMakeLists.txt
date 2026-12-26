@@ -24,6 +24,8 @@ add_library(ember_engine STATIC
     engine/src/qwen2_model.cpp
     engine/src/qwen2_gguf_loader.cpp
     engine/src/greedy.cpp
+    engine/src/sampler.cpp
+    engine/src/chat.cpp
     engine/src/qwen2_generation.cpp
     engine/src/qwen2_checkpoint.cpp
     engine/src/rope.cpp
@@ -95,4 +97,12 @@ if(BUILD_TESTING)
     set_target_properties(ember_qwen2_generation_tests PROPERTIES CXX_EXTENSIONS OFF)
     ember_enable_warnings(ember_qwen2_generation_tests)
     add_test(NAME ember_qwen2_generation_tests COMMAND ember_qwen2_generation_tests)
+
+    add_executable(ember_runtime_tests
+        tests/engine/test_runtime.cpp
+    )
+    target_link_libraries(ember_runtime_tests PRIVATE Ember::Engine)
+    set_target_properties(ember_runtime_tests PROPERTIES CXX_EXTENSIONS OFF)
+    ember_enable_warnings(ember_runtime_tests)
+    add_test(NAME ember_runtime_tests COMMAND ember_runtime_tests)
 endif()

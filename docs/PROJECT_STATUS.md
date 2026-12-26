@@ -5,6 +5,13 @@
 **Primary branch:** **main**  
 **Current state:** The C++20 CPU engine includes a Qwen2 GGUF loader, prefill and incremental decoder paths, a transactional per-layer KV cache, deterministic greedy sampling, and autoregressive token generation. GGUF parsing and F32/F16/BF16/Q4_0 conversion remain Ember-owned. Synthetic checkpoint loading, cached-vs-prefill logit equivalence, and generation are covered by GCC/Clang CI. A published real checkpoint has not yet been loaded. A minimal native CLI supports experimental model inspection and raw-prompt greedy completion; model management, API, SDKs, GPU backends, and the optional browser UI remain unimplemented.
 
+## Latest session (2026-12-26)
+
+- Fixed: BOS was added whenever a BOS ID existed; it now follows `tokenizer.ggml.add_bos_token`.
+- Added: Q8_0 decoding, temperature/top-k/top-p sampling, streaming, ChatML `ember chat`.
+- Local result: 5/5 CTest targets pass on GCC and Clang; `chat` smoke-tested on a generated random-weight GGUF.
+- Still unverified: a published checkpoint and reference-logit comparison.
+
 ## Current checkpoint
 
 - [x] Independent Ember-owned inference engine requirement documented
