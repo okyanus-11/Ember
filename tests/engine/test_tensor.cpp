@@ -5,6 +5,7 @@
 #include "ember/ops/matmul.hpp"
 #include "ember/ops/normalization.hpp"
 #include "ember/ops/reduction.hpp"
+#include "ember/ops/rope.hpp"
 #include "ember/ops/softmax.hpp"
 #include "ember/tensor/tensor.hpp"
 
@@ -433,6 +434,61 @@ void rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values() {
 
 
 
+
+void rope_rotates_split_half_pairs_at_the_requested_position() {
+    const ember::Tensor input(ember::Shape{1, 1, 4},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::Tensor output = ember::ops::apply_rope(input, 10000.0, 1);
+    check_near(output.at(0), static_cast<float>(std::cos(1.0)));
+    check_near(output.at(1), static_cast<float>(-std::sin(0.01)));
+    check_near(output.at(2), static_cast<float>(std::sin(1.0)));
+    check_near(output.at(3), static_cast<float>(std::cos(0.01)));
+}
+void rope_rotates_attention_heads_independently() {
+    const ember::Tensor input(ember::Shape{1, 2, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::Tensor output = ember::ops::apply_rope(input, 10000.0, 1);
+    check_near(output.at(0), static_cast<float>(std::cos(1.0)));
+    check_near(output.at(1), static_cast<float>(std::sin(1.0)));
+    check_near(output.at(2), static_cast<float>(-std::sin(1.0)));
+    check_near(output.at(3), static_cast<float>(std::cos(1.0)));
+}
+void rope_uses_absolute_position_offset_without_mutating_input() {
+    const ember::Tensor input(ember::Shape{2, 1, 2},
+        std::vector<float>{1.0F, 0.0F, 1.0F, 0.0F});
+    const ember::Tensor output = ember::ops::apply_rope(input, 10000.0, 2);
+    check_near(output.at(0), static_cast<float>(std::cos(2.0)));
+    check_near(output.at(1), static_cast<float>(std::sin(2.0)));
+    check_near(output.at(2), static_cast<float>(std::cos(3.0)));
+    check_near(output.at(3), static_cast<float>(std::sin(3.0)));
+    CHECK(input.values()[0] == 1.0F);
+    CHECK(input.values()[1] == 0.0F);
+    CHECK(input.values()[2] == 1.0F);
+    CHECK(input.values()[3] == 0.0F);
+}
+void rope_preserves_empty_sequence_shape() {
+    const ember::Tensor input(ember::Shape{0, 2, 4});
+    const ember::Tensor output = ember::ops::apply_rope(input, 1000000.0);
+    CHECK(output.shape() == input.shape());
+    CHECK(output.empty());
+}
+void rope_rejects_invalid_shapes_parameters_and_position_overflow() {
+    const ember::Tensor rank_two(ember::Shape{1, 2}, std::vector<float>{1.0F, 0.0F});
+    const ember::Tensor odd_head(ember::Shape{1, 1, 3}, std::vector<float>{1.0F, 0.0F, 0.0F});
+    const ember::Tensor zero_head(ember::Shape{1, 1, 0});
+    const ember::Tensor valid(ember::Shape{2, 1, 2}, std::vector<float>{1.0F, 0.0F, 1.0F, 0.0F});
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::apply_rope(rank_two, 10000.0); });
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::apply_rope(odd_head, 10000.0); });
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::apply_rope(zero_head, 10000.0); });
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::apply_rope(valid, 0.0); });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::apply_rope(valid, std::numeric_limits<double>::quiet_NaN());
+    });
+    expect_throws<std::overflow_error>([&] {
+        (void)ember::ops::apply_rope(valid, 10000.0, std::numeric_limits<std::size_t>::max());
+    });
+}
+
 void rms_norm_last_dim_normalizes_each_matrix_row() {
     const ember::Tensor input(ember::Shape{2, 2}, std::vector<float>{3.0F, 4.0F, 0.0F, 2.0F});
     const ember::Tensor result = ember::ops::rms_norm_last_dim(input, 1.0e-6F);
@@ -745,7 +801,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 48> tests{{
+    const std::array<TestCase, 53> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -779,6 +835,11 @@ int main() {
         {"RMSNorm last dimension applies shared weights", rms_norm_last_dim_applies_shared_weights},
         {"RMSNorm last dimension supports higher rank and empty batches", rms_norm_last_dim_supports_higher_rank_and_empty_batches},
         {"RMSNorm last dimension rejects invalid inputs", rms_norm_last_dim_rejects_invalid_inputs},
+        {"RoPE rotates split-half pairs at the requested position", rope_rotates_split_half_pairs_at_the_requested_position},
+        {"RoPE rotates attention heads independently", rope_rotates_attention_heads_independently},
+        {"RoPE uses absolute position offsets without mutation", rope_uses_absolute_position_offset_without_mutating_input},
+        {"RoPE preserves empty sequence shape", rope_preserves_empty_sequence_shape},
+        {"RoPE rejects invalid shapes and parameters", rope_rejects_invalid_shapes_parameters_and_position_overflow},
         {"graph composes elementwise and softmax operators", graph_composes_elementwise_and_softmax_operators},
         {"graph executes matrix multiplication", graph_executes_matrix_multiplication},
         {"graph executes weighted RMSNorm", graph_executes_weighted_rms_norm},
