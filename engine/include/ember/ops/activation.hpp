@@ -13,4 +13,8 @@ namespace ember::ops {
 /// Apply exact GELU(x) = 0.5 * x * (1 + erf(x / sqrt(2))) elementwise.
 [[nodiscard]] Tensor gelu(const Tensor& input);
 
+/// Apply the Qwen-style SwiGLU gate: SiLU(gate) multiplied elementwise by up.
+/// Both inputs must have identical shapes.
+[[nodiscard]] Tensor swiglu(const Tensor& gate, const Tensor& up);
+
 }  // namespace ember::ops

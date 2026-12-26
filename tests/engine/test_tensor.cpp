@@ -2,6 +2,7 @@
 #include "ember/graph/graph.hpp"
 #include "ember/ops/activation.hpp"
 #include "ember/ops/attention.hpp"
+#include "ember/ops/linear.hpp"
 #include "ember/ops/elementwise.hpp"
 #include "ember/ops/matmul.hpp"
 #include "ember/ops/normalization.hpp"
@@ -436,6 +437,84 @@ void rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values() {
 
 
 
+
+
+void linear_projects_rows_with_output_by_input_weights_and_bias() {
+    const ember::Tensor input(ember::Shape{2, 3},
+        std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F});
+    const ember::Tensor weights(ember::Shape{2, 3},
+        std::vector<float>{1.0F, 0.0F, -1.0F, 0.5F, 0.5F, 0.5F});
+    const ember::Tensor bias(ember::Shape{2}, std::vector<float>{1.0F, -1.0F});
+    const ember::Tensor output = ember::ops::linear(input, weights, bias);
+    CHECK(output.shape() == ember::Shape({2, 2}));
+    check_near(output.at(0), -1.0F);
+    check_near(output.at(1), 2.0F);
+    check_near(output.at(2), -1.0F);
+    check_near(output.at(3), 6.5F);
+    CHECK(input.at(0) == 1.0F);
+    CHECK(weights.at(0) == 1.0F);
+}
+
+void linear_supports_no_bias_and_empty_inner_dimensions() {
+    const ember::Tensor input(ember::Shape{2, 2}, std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F});
+    const ember::Tensor weights(ember::Shape{1, 2}, std::vector<float>{2.0F, -1.0F});
+    const ember::Tensor output = ember::ops::linear(input, weights);
+    check_near(output.at(0), 0.0F);
+    check_near(output.at(1), 2.0F);
+
+    const ember::Tensor empty_features(ember::Shape{2, 0});
+    const ember::Tensor empty_weights(ember::Shape{3, 0});
+    const ember::Tensor empty_input_output = ember::ops::linear(empty_features, empty_weights);
+    CHECK(empty_input_output.shape() == ember::Shape({2, 3}));
+    for (const float value : empty_input_output.values()) CHECK(value == 0.0F);
+    const ember::Tensor bias(ember::Shape{3}, std::vector<float>{1.0F, -2.0F, 3.0F});
+    const ember::Tensor bias_only = ember::ops::linear(empty_features, empty_weights, bias);
+    for (std::size_t row = 0; row < 2; ++row) {
+        check_near(bias_only.at(row * 3), 1.0F);
+        check_near(bias_only.at(row * 3 + 1), -2.0F);
+        check_near(bias_only.at(row * 3 + 2), 3.0F);
+    }
+}
+
+void linear_rejects_invalid_ranks_dimensions_and_bias() {
+    const ember::Tensor input(ember::Shape{2, 2}, std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F});
+    const ember::Tensor valid_weights(ember::Shape{3, 2}, std::vector<float>{1, 0, 0, 1, 1, 1});
+    const ember::Tensor rank_one(ember::Shape{2}, std::vector<float>{1.0F, 2.0F});
+    const ember::Tensor rank_three(ember::Shape{1, 2, 2}, std::vector<float>{1, 0, 0, 1});
+    const ember::Tensor wrong_inner(ember::Shape{3, 1}, std::vector<float>{1, 2, 3});
+    const ember::Tensor wrong_bias_rank(ember::Shape{1, 3}, std::vector<float>{1, 2, 3});
+    const ember::Tensor wrong_bias_size(ember::Shape{2}, std::vector<float>{1, 2});
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::linear(rank_one, valid_weights); });
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::linear(input, rank_three); });
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::linear(input, wrong_inner); });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::linear(input, valid_weights, wrong_bias_rank);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::linear(input, valid_weights, wrong_bias_size);
+    });
+}
+
+void swiglu_applies_silu_gate_times_up() {
+    const ember::Tensor gate(ember::Shape{3}, std::vector<float>{-1.0F, 0.0F, 1.0F});
+    const ember::Tensor up(ember::Shape{3}, std::vector<float>{2.0F, -3.0F, 4.0F});
+    const ember::Tensor output = ember::ops::swiglu(gate, up);
+    check_near(output.at(0), static_cast<float>((-1.0 / (1.0 + std::exp(1.0))) * 2.0));
+    check_near(output.at(1), 0.0F);
+    check_near(output.at(2), static_cast<float>((1.0 / (1.0 + std::exp(-1.0))) * 4.0));
+}
+
+void swiglu_supports_matrix_and_empty_activations_and_rejects_mismatches() {
+    const ember::Tensor gate(ember::Shape{2, 2}, std::vector<float>{0.0F, 1.0F, -1.0F, 2.0F});
+    const ember::Tensor up(ember::Shape{2, 2}, std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F});
+    const ember::Tensor output = ember::ops::swiglu(gate, up);
+    CHECK(output.shape() == gate.shape());
+    const ember::Tensor empty_gate(ember::Shape{0, 4});
+    const ember::Tensor empty_up(ember::Shape{0, 4});
+    CHECK(ember::ops::swiglu(empty_gate, empty_up).empty());
+    const ember::Tensor wrong_shape(ember::Shape{4}, std::vector<float>{1, 2, 3, 4});
+    expect_throws<std::invalid_argument>([&] { (void)ember::ops::swiglu(gate, wrong_shape); });
+}
 
 void causal_attention_masks_future_keys() {
     const ember::Tensor queries(ember::Shape{2, 1, 2},
@@ -914,7 +993,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 58> tests{{
+    const std::array<TestCase, 63> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -958,6 +1037,11 @@ int main() {
         {"causal attention supports incremental offsets", causal_attention_supports_incremental_position_offsets},
         {"causal attention preserves empty query sequences", causal_attention_preserves_empty_query_sequences},
         {"causal attention rejects invalid inputs", causal_attention_rejects_invalid_shapes_heads_positions_and_values},
+        {"linear projects rows with output-by-input weights and bias", linear_projects_rows_with_output_by_input_weights_and_bias},
+        {"linear supports no bias and empty inner dimensions", linear_supports_no_bias_and_empty_inner_dimensions},
+        {"linear rejects invalid ranks dimensions and bias", linear_rejects_invalid_ranks_dimensions_and_bias},
+        {"SwiGLU applies SiLU gate times up", swiglu_applies_silu_gate_times_up},
+        {"SwiGLU supports matrix and empty inputs", swiglu_supports_matrix_and_empty_activations_and_rejects_mismatches},
         {"graph composes elementwise and softmax operators", graph_composes_elementwise_and_softmax_operators},
         {"graph executes matrix multiplication", graph_executes_matrix_multiplication},
         {"graph executes weighted RMSNorm", graph_executes_weighted_rms_norm},

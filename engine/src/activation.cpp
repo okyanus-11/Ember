@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 namespace ember::ops {
 namespace {
@@ -64,6 +65,20 @@ Tensor silu(const Tensor& input) {
 
 Tensor gelu(const Tensor& input) {
     return apply_elementwise(input, gelu_value);
+}
+
+Tensor swiglu(const Tensor& gate, const Tensor& up) {
+    if (gate.shape() != up.shape()) {
+        throw std::invalid_argument("SwiGLU gate and up tensors must have identical shapes");
+    }
+    Tensor result(gate.shape());
+    const auto gate_values = gate.values();
+    const auto up_values = up.values();
+    auto output_values = result.values();
+    for (std::size_t index = 0; index < gate_values.size(); ++index) {
+        output_values[index] = silu_value(gate_values[index]) * up_values[index];
+    }
+    return result;
 }
 
 }  // namespace ember::ops
