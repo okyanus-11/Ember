@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-26  
 **Repository:** https://github.com/okyanus-11/Ember  
 **Primary branch:** **main**  
-**Current state:** The C++20 CPU foundation includes an owning F32 tensor, scalar operators, an eager graph executor, a bounds-checked GGUF v3 metadata/descriptor parser with F32/F16/BF16-to-F32 payload decoding, a tested Ember-owned Qwen2 byte-level BPE tokenizer, last-dimension RMSNorm, Qwen2-compatible RoPE, causal grouped-query attention, dense linear projections, SwiGLU, a standalone Qwen2 gated MLP sublayer, a tested prefill-only Qwen2 decoder block, token embedding lookup, the final RMSNorm/logits projection, and a prefill-only stacked Qwen2 model forward path. The first target architecture has been selected and a synthetic-weight, prefill-only Qwen2 forward path returns vocabulary logits. Real GGUF-backed inference and text generation are not implemented. An optional local browser-based Web UI remains a documented future feature.
+**Current state:** The C++20 CPU engine includes an owning F32 tensor, scalar operators, eager graph execution, GGUF v3 parsing and conversion for F32/F16/BF16/Q4_0 payloads, a tested Qwen2 byte-level BPE tokenizer, Qwen2 operators, and a prefill-only stacked Qwen2 forward path that returns logits for supplied weights. Real GGUF-to-Qwen2 weight mapping/loading, persistent KV caching, sampling, and text generation remain unimplemented. The optional browser UI is still a future feature.
 
 ## Current checkpoint
 
@@ -26,7 +26,7 @@
 - [x] GGUF v3 little-endian header and metadata parser
 - [x] GGUF metadata arrays and tensor descriptors
 - [x] Tensor descriptor alignment, dimension, and payload-bound validation
-- [x] F32, F16, and BF16 GGUF payload conversion into Ember-owned F32 Tensor storage
+- [x] F32, F16, BF16, and Q4_0 GGUF payload conversion into Ember-owned F32 Tensor storage
 - [x] Qwen2 byte-level BPE tokenizer builds and all 13 tokenizer tests pass
 - [x] Causal grouped-query attention (GQA), including head mapping and incremental position offsets
 - [x] Generic rank-2 linear projection with optional bias
@@ -39,7 +39,8 @@
 - [ ] First complete Qwen2 decoder block and architecture-level tests
 - [ ] KV cache and sampler
 - [ ] End-to-end CPU text generation from a real GGUF model
-- [ ] Additional GGUF dtypes and quantized tensor decoding required by the reference checkpoint
+- [x] Q4_0 block size calculation, per-row alignment validation, and F32 dequantization
+- [ ] Additional quantized formats and tensor-name-to-Qwen2 weight mapping
 - [ ] Model registry/downloader and CLI
 - [ ] API and SDKs
 - [ ] Optional browser-based Web UI (planned; depends on the stable HTTP API)
@@ -96,8 +97,9 @@
 - Checks malformed/truncated metadata, invalid dimensions, duplicate names/keys, misaligned offsets, and fixed-width payload bounds.
 - Recognizes fixed-width types whose payload size is currently encoded in the parser; other type IDs are retained as descriptors without guessing their byte size.
 - `GgufFile::tensor_data` exposes a raw view when byte size is known.
-- `GgufFile::load_f32_tensor` converts GGUF F32, IEEE F16, and BF16 payloads into Ember-owned F32 `Tensor` storage. F16 conversion handles normal and subnormal values; BF16 is expanded from its high 16 bits. Both preserve signed zero, infinities, and NaNs.
-- Quantized block sizing/dequantization, sharded files, metadata-to-Qwen2 weight mapping, and complete model loading remain unsupported.
+- `GgufFile::load_f32_tensor` converts GGUF F32, IEEE F16, BF16, and Q4_0 payloads into Ember-owned F32 `Tensor` storage. F16 conversion handles normal and subnormal values; BF16 is expanded from its high 16 bits. Both preserve signed zero, infinities, and NaNs.
+- Q4_0 uses 32-value blocks, an F16 scale, and 16 bytes of packed low/high signed nibbles per block. The parser validates the fastest dimension per row, total block byte size, and payload bounds; the decoder rejects non-finite block scales and preserves signed scales.
+- Other quantized block formats, sharded files, metadata-to-Qwen2 weight mapping, and complete model loading remain unsupported.
 
 ## Engineering decisions and constraints
 
@@ -113,21 +115,21 @@
 
 ## Validation
 
-**Latest verified implementation commit:** `08b2d9e32cc15f14fda0434611c0cfb36a499eba5235d6e2ec1b319adfff33ab`
+**Latest verified implementation commit:** `28f21d9b35f03b04c47c203b37d1ca7090c159b0206b3d131aa7a1343afd0f75`
 
-GitHub Actions run [#51910008461](https://github.com/okyanus-11/Ember/actions/runs/51910008461) completed successfully on both GCC and Clang. Each job completed SHA-256 checkout, CMake configuration, build, and both CTest targets:
+GitHub Actions run [#51910662903](https://github.com/okyanus-11/Ember/actions/runs/51910662903) completed successfully on both GCC and Clang. Each job completed SHA-256 checkout, CMake configuration, build, and both CTest targets:
 
 | Compiler | Engine test executable | Tokenizer test executable | CTest |
 |---|---:|---:|---:|
-| GCC | 83/83 cases | 13/13 cases | 2/2 passed |
-| Clang | 83/83 cases | 13/13 cases | 2/2 passed |
+| GCC | 85/85 cases | 13/13 cases | 2/2 passed |
+| Clang | 85/85 cases | 13/13 cases | 2/2 passed |
 
-**96 test cases are registered across the two in-repository test executables.** The test executables return failure if any individual case fails. Local compilation was not performed in this environment; these results are from GitHub Actions.
+**98 test cases are registered across the two in-repository test executables.** The test executables return failure if any individual case fails. Local compilation was not performed in this environment; these results are from GitHub Actions.
 
 ## Known limitations
 
 - The Qwen2 forward path executes a configurable stack of supplied decoder-layer weights and returns raw logits, but has only been tested with tiny synthetic F32 weights. No checkpoint loader or real-model weights are connected yet. It is prefill-only, has no persistent KV cache, sampler, or text-generation loop.
-- GGUF support includes v3 little-endian metadata/descriptors and conversion of F32/F16/BF16 payloads to F32. Quantized block types are still not decoded, and no complete GGUF-to-Qwen2 model loader exists.
+- GGUF support includes v3 little-endian metadata/descriptors and conversion of F32/F16/BF16/Q4_0 payloads to F32. Other quantized block types are not decoded, and no complete GGUF-to-Qwen2 model loader exists.
 - The tokenizer is currently limited to the GPT-2 byte-level BPE plus Qwen2 pre-tokenizer metadata contract. SentencePiece/Unigram, Llama-specific, WordPiece, and other tokenizer families are not supported.
 - Graph execution is eager and stores intermediate tensors; no memory planner, graph optimizer, operator fusion, batching, or multithreading exists.
 - No SIMD specialization, GPU backend, model registry/downloader, CLI, API, SDK, or browser-based Web UI exists. The optional Web UI is planned and specified in [WEB_UI.md](WEB_UI.md); it is not an MVP prerequisite.
@@ -135,12 +137,13 @@ GitHub Actions run [#51910008461](https://github.com/okyanus-11/Ember/actions/ru
 
 ## Next task
 
-Implement and test Ember-owned **linear projections and the Qwen2 SwiGLU MLP**:
+Implement the **Qwen2 GGUF metadata and tensor-name mapping** needed to construct `ModelConfig` and `ModelWeights` from a real file:
 
-1. Add a generic rank-2 linear projection for sequence activations and output-by-input weight matrices, with an optional bias vector.
-2. Add a shape-checked SwiGLU operation that computes SiLU(gate) multiplied elementwise by up.
-3. Test numerical results, bias handling, shape validation, empty sequences, and non-finite behavior where applicable.
-4. Keep all arithmetic in the scalar CPU engine and run the complete engine/tokenizer test suites under GCC and Clang.
-5. Once those primitives pass, compose a standalone Qwen2 feed-forward sublayer with pre/post RMSNorm and residual wiring in a later increment.
+1. Validate `general.architecture=qwen2` and read the required Qwen2 metadata fields for hidden size, block count, FFN size, attention heads, KV heads, RMSNorm epsilon, and RoPE base.
+2. Define a strict mapping for token embeddings, each decoder block's attention norms and Q/K/V/O projections, post-attention norm, gate/up/down MLP projections, final norm, and optional output head.
+3. Check tensor names, ranks, GGUF dimensions, and expected model dimensions before allocating the final weight bundle. Account explicitly for GGUF's stored matrix dimension order; test transposition with asymmetric matrices.
+4. Decode F32/F16/BF16/Q4_0 tensors through the existing F32 conversion path. Keep unsupported quantization types as clear errors.
+5. Build small synthetic GGUF files containing realistic Qwen2 metadata and named tensors, then test tied and untied output heads, missing/duplicate names, wrong shapes, unsupported types, and malformed metadata.
+6. Run all engine and tokenizer tests under GCC and Clang.
 
-Keep tensor operations generic; do not hard-code the reference model's dimensions. Do not claim a complete decoder layer or model support until the full attention and feed-forward paths are integrated and tested.
+Do not call this real-checkpoint support until a published small Qwen2 GGUF file loads completely and its logits can be compared against a trustworthy reference on a small deterministic input.

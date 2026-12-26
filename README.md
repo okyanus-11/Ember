@@ -2,7 +2,7 @@
 
 Ember is an open-source, local-first AI runtime built around an **independently implemented inference engine**. It is not an Ollama frontend, a llama.cpp wrapper, or a rebranded third-party runtime. The long-term product will offer a CLI, local API, SDKs, and an **optional browser-based Web UI**.
 
-> **Early development:** Ember has a C++20 CPU engine, a tested Qwen2 tokenizer, GGUF v3 parsing with F32/F16/BF16-to-F32 tensor conversion, and a synthetic-weight Qwen2 prefill forward path that returns logits. Real GGUF checkpoint loading, quantized weights, KV caching, and text generation are not implemented yet.
+> **Early development:** Ember has a C++20 CPU engine, a tested Qwen2 tokenizer, GGUF v3 parsing with F32/F16/BF16 and Q4_0-to-F32 tensor conversion, and a synthetic-weight Qwen2 prefill forward path that returns logits. Real GGUF checkpoint loading, quantized formats other than Q4_0, KV caching, and text generation are not implemented yet.
 
 ## Engineering constraints
 
@@ -66,16 +66,16 @@ For a debug build, replace Release with Debug. Set `-DBUILD_TESTING=OFF` to omit
 
 ## GGUF support boundary
 
-The current reader supports **little-endian GGUF version 3**. It parses metadata and tensor descriptors, validates tensor data ranges, and converts F32, F16, and BF16 tensor payloads into Ember-owned F32 tensors. The existing `load_f32_tensor` API names the output representation, not the source dtype.
+The current reader supports **little-endian GGUF version 3**. It parses metadata and tensor descriptors, validates tensor data ranges, and converts F32, F16, BF16, and Q4_0 payloads into Ember-owned F32 tensors. Q4_0 uses 32-value blocks with strict per-row block alignment and finite F16 scales.
 
-Quantized descriptors can be retained, but quantized block sizing/dequantization, tensor-name-to-Qwen2 weight mapping, and complete model loading are not implemented yet. Do not treat the dtype decoder as full GGUF model support.
+Other quantized block formats, tensor-name-to-Qwen2 weight mapping, and complete model loading are not implemented yet. Do not treat the dtype decoder as full GGUF model support.
 
 ## Not implemented yet
 
 - Other tokenizer families such as SentencePiece/Unigram, Llama, and WordPiece
 - Real GGUF-backed Qwen2 inference and end-to-end text generation
 - Persistent KV cache, sampler, model runtime/session lifecycle
-- Quantized tensor decoding and optimized CPU kernels
+- Additional quantized formats beyond Q4_0 and optimized CPU kernels
 - CUDA/Vulkan/Metal compute backends
 - Model downloader/registry, CLI, API, and SDKs
 - Optional browser-based Web UI (HTML/CSS/JavaScript; planned, not implemented)
