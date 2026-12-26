@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-26  
 **Repository:** https://github.com/okyanus-11/Ember  
 **Primary branch:** **main**  
-**Current state:** The C++20 CPU foundation includes an owning F32 tensor, scalar operators, an eager graph executor, a bounds-checked GGUF v3 metadata/descriptor parser with F32 payload decoding, a tested Ember-owned Qwen2 byte-level BPE tokenizer, last-dimension RMSNorm, Qwen2-compatible RoPE, causal grouped-query attention, dense linear projections, and SwiGLU. The first target architecture has been selected, but transformer execution and end-to-end model inference are not implemented. An optional local browser-based Web UI remains a documented future feature.
+**Current state:** The C++20 CPU foundation includes an owning F32 tensor, scalar operators, an eager graph executor, a bounds-checked GGUF v3 metadata/descriptor parser with F32 payload decoding, a tested Ember-owned Qwen2 byte-level BPE tokenizer, last-dimension RMSNorm, Qwen2-compatible RoPE, causal grouped-query attention, dense linear projections, SwiGLU, and a standalone Qwen2 gated MLP sublayer. The first target architecture has been selected, but transformer execution and end-to-end model inference are not implemented. An optional local browser-based Web UI remains a documented future feature.
 
 ## Current checkpoint
 
@@ -31,6 +31,7 @@
 - [x] Causal grouped-query attention (GQA), including head mapping and incremental position offsets
 - [x] Generic rank-2 linear projection with optional bias
 - [x] Shape-checked SwiGLU activation (SiLU(gate) multiplied by up)
+- [x] Qwen2 gate/up/down MLP composition with optional projection biases
 - [ ] First complete Qwen2 decoder block and architecture-level tests
 - [ ] KV cache and sampler
 - [ ] End-to-end CPU text generation from a real GGUF model
@@ -43,6 +44,7 @@
 
 ## Recent implementation commits
 
+- `f4c586a` / `009b39a` — Qwen2 gated MLP composition and corrected numerical fixture
 - `758f43b` — generic linear projections and SwiGLU
 - `53eaf81` — causal grouped-query attention and validation fixtures
 - `9f903f6` — Qwen2-compatible RoPE and initial architecture decision
@@ -65,6 +67,7 @@
 - `causal_attention` accepts queries shaped `[query_sequence, query_heads, head_dimension]` and keys/values shaped `[key_sequence, kv_heads, head_dimension]`. It maps contiguous query-head groups to shared KV heads without copying K/V tensors, applies the causal mask using absolute query positions, and uses a max-shifted softmax. The key/value sequence must start at absolute position zero and include all query positions; a general paged or sliding KV cache is not implemented.
 - `linear` projects `[rows, input_features]` using output-by-input weights `[output_features, input_features]`, with an optional bias vector. It uses double-precision accumulation and F32 output.
 - `swiglu` computes SiLU(gate) multiplied elementwise by up, requiring identical shapes.
+- `ember::architectures::qwen2::mlp` composes gate, up, and down projections around SwiGLU. It validates all matrix/bias dimensions and leaves RMSNorm plus residual wiring to the enclosing decoder block.
 - The Qwen2 tokenizer implements the reversible byte-to-Unicode mapping, ranked BPE merges, special-token segmentation, byte fallback, and decoding. ICU is used for NFC normalization and PCRE2 for the Unicode-aware pre-tokenizer regex; neither is an inference runtime.
 
 ### Computation graph
@@ -99,20 +102,20 @@
 
 ## Validation
 
-**Latest verified implementation commit:** `758f43b5807fe3be7f26b3c07ebae6a4b8b6024e2f4e96dbdcec124870c33b1c`
+**Latest verified implementation commit:** `009b39ac9291845caef2473c4211ff435cad3bd6a3c757e9ef7411a8df5efe00`
 
-GitHub Actions run [#51908553050](https://github.com/okyanus-11/Ember/actions/runs/51908553050) completed successfully on both GCC and Clang. Each job completed SHA-256 checkout, CMake configuration, build, and both CTest targets:
+GitHub Actions run [#51908855601](https://github.com/okyanus-11/Ember/actions/runs/51908855601) completed successfully on both GCC and Clang. Each job completed SHA-256 checkout, CMake configuration, build, and both CTest targets:
 
 | Compiler | Engine test executable | Tokenizer test executable | CTest |
 |---|---:|---:|---:|
-| GCC | 63/63 cases | 13/13 cases | 2/2 passed |
-| Clang | 63/63 cases | 13/13 cases | 2/2 passed |
+| GCC | 67/67 cases | 13/13 cases | 2/2 passed |
+| Clang | 67/67 cases | 13/13 cases | 2/2 passed |
 
-**76 test cases are registered across the two in-repository test executables.** The test executables return failure if any individual case fails. Local compilation was not performed in this environment; these results are from GitHub Actions.
+**80 test cases are registered across the two in-repository test executables.** The test executables return failure if any individual case fails. Local compilation was not performed in this environment; these results are from GitHub Actions.
 
 ## Known limitations
 
-- No composed Qwen2 feed-forward sublayer or complete decoder block, persistent KV cache, sampler, or text-generation loop exists yet. The attention operator is a stateless reference kernel and does not retain keys/values between calls.
+- No complete Qwen2 decoder block, persistent KV cache, sampler, or text-generation loop exists yet. The Qwen2 MLP is a standalone feed-forward operation; it does not yet include the attention sublayer, normalization, or residual paths.
 - GGUF support is v3 little-endian metadata/descriptors plus F32 payload decoding. The reference Qwen2.5-0.5B-Instruct checkpoint is published with BF16 weights; BF16/F16 and supported quantized decoding are not implemented.
 - The tokenizer is currently limited to the GPT-2 byte-level BPE plus Qwen2 pre-tokenizer metadata contract. SentencePiece/Unigram, Llama-specific, WordPiece, and other tokenizer families are not supported.
 - Graph execution is eager and stores intermediate tensors; no memory planner, graph optimizer, operator fusion, batching, or multithreading exists.

@@ -54,6 +54,7 @@ For a debug build, replace Release with Debug. Set `-DBUILD_TESTING=OFF` to omit
 - **Attention:** scalar causal scaled dot-product attention with grouped-query head sharing and incremental-decoding position offsets.
 - **Dense projections:** row-major sequence activations projected with output-by-input weights and optional bias.
 - **SwiGLU:** shape-checked SiLU-gated elementwise multiplication for gated feed-forward networks.
+- **Qwen2 MLP:** a standalone gate/up/down feed-forward sublayer with optional projection biases.
 - **Tokenizer:** Ember-owned GPT-2 byte-level BPE with the Qwen2 pre-tokenizer, tested against synthetic GGUF metadata fixtures.
 - **Computation graph:** topologically ordered nodes for inputs, constants, existing tensor operators, and multiple outputs, executed through Ember's CPU kernels.
 - **GGUF v3 parser:** little-endian header, typed metadata and arrays, tensor descriptors, alignment, and bounds validation.
