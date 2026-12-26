@@ -504,8 +504,12 @@ void causal_attention_rejects_invalid_shapes_heads_positions_and_values() {
     const ember::Tensor invalid_rank(ember::Shape{1, 2}, std::vector<float>{1.0F, 0.0F});
     const ember::Tensor invalid_query_heads(ember::Shape{1, 3, 2},
         std::vector<float>{1.0F, 0.0F, 1.0F, 0.0F, 1.0F, 0.0F});
+    const ember::Tensor two_kv_heads(ember::Shape{1, 2, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
     const ember::Tensor wrong_dim_keys(ember::Shape{1, 1, 4},
         std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::Tensor wrong_dim_values(ember::Shape{1, 1, 4},
+        std::vector<float>{2.0F, 3.0F, 4.0F, 5.0F});
     const ember::Tensor wrong_value_shape(ember::Shape{1, 1, 1},
         std::vector<float>{1.0F});
     const ember::Tensor short_keys(ember::Shape{1, 1, 2},
@@ -514,15 +518,17 @@ void causal_attention_rejects_invalid_shapes_heads_positions_and_values() {
         std::vector<float>{1, 0, 0, 1, 1, 0, 0, 1});
     const ember::Tensor non_finite_query(ember::Shape{1, 2, 2},
         std::vector<float>{1.0F, std::numeric_limits<float>::quiet_NaN(), 0.0F, 1.0F});
+    const ember::Tensor non_finite_key(ember::Shape{1, 1, 2},
+        std::vector<float>{std::numeric_limits<float>::infinity(), 0.0F});
 
     expect_throws<std::invalid_argument>([&] {
         (void)ember::ops::causal_attention(invalid_rank, valid_keys, valid_values);
     });
     expect_throws<std::invalid_argument>([&] {
-        (void)ember::ops::causal_attention(invalid_query_heads, valid_keys, valid_values);
+        (void)ember::ops::causal_attention(invalid_query_heads, two_kv_heads, two_kv_heads);
     });
     expect_throws<std::invalid_argument>([&] {
-        (void)ember::ops::causal_attention(valid_queries, wrong_dim_keys, valid_values);
+        (void)ember::ops::causal_attention(valid_queries, wrong_dim_keys, wrong_dim_values);
     });
     expect_throws<std::invalid_argument>([&] {
         (void)ember::ops::causal_attention(valid_queries, valid_keys, wrong_value_shape);
@@ -536,6 +542,9 @@ void causal_attention_rejects_invalid_shapes_heads_positions_and_values() {
     });
     expect_throws<std::domain_error>([&] {
         (void)ember::ops::causal_attention(non_finite_query, valid_keys, valid_values);
+    });
+    expect_throws<std::domain_error>([&] {
+        (void)ember::ops::causal_attention(valid_queries, non_finite_key, valid_values);
     });
 }
 
