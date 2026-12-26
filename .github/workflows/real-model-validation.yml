@@ -1,0 +1,59 @@
+name: Real Qwen2 checkpoint validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-model-validation
+  cancel-in-progress: false
+
+jobs:
+  qwen2-real-checkpoint:
+    name: Load and generate with published Qwen2.5-0.5B GGUF
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Ember
+        uses: actions/checkout@v4
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake ninja-build g++ libicu-dev libpcre2-dev
+
+      - name: Download pinned Q4_0 checkpoint
+        env:
+          MODEL_URL: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5d/qwen2.5-0.5b-instruct-q4_0.gguf
+          EXPECTED_SHA256: 7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed
+        run: |
+          curl --fail --location --retry 5 --retry-all-errors --output qwen2.5-0.5b-instruct-q4_0.gguf "$MODEL_URL"
+          echo "$EXPECTED_SHA256  qwen2.5-0.5b-instruct-q4_0.gguf" | sha256sum --check
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+
+      - name: Build
+        run: cmake --build build --parallel 2
+
+      - name: Run unit and integration tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Load real checkpoint
+        run: ./build/ember inspect qwen2.5-0.5b-instruct-q4_0.gguf
+
+      - name: Generate text with real checkpoint
+        run: |
+          ./build/ember run qwen2.5-0.5b-instruct-q4_0.gguf "In one short paragraph, explain what a neural network is." --max-new-tokens 24 | tee real-model-output.txt
+          test -s real-model-output.txt
+
+      - name: Preserve validation output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ember-real-qwen2-validation
+          path: real-model-output.txt
+          if-no-files-found: ignore
+          retention-days: 7
