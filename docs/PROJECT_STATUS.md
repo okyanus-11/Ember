@@ -37,7 +37,8 @@
 - [x] Qwen2 final RMSNorm and vocabulary logits projection; tied embeddings supported
 - [x] Prefill-only Qwen2 model forward over an ordered stack of decoder layers
 - [x] First complete Qwen2 decoder block and architecture-level tests
-- [ ] KV cache and sampler
+- [x] Incremental one-token Qwen2 decoding with transactional per-layer KV cache
+- [x] Deterministic greedy sampler and EOS-aware autoregressive token generation
 - [ ] End-to-end CPU text generation from a real GGUF model
 - [x] Q4_0 block size calculation, per-row alignment validation, and F32 dequantization
 - [x] Qwen2 GGUF metadata and tensor-name mapping for F32/F16/BF16/Q4_0 tensors\n- [ ] Additional quantized formats beyond Q4_0
@@ -49,6 +50,10 @@
 
 ## Recent implementation commits
 
+- `0e175df` — avoid an unnecessary final generation forward pass
+- `d52851c` — greedy generation tests and CTest registration
+- `a543f0c` — transactional model-level cached token forward
+- `4aa1e8f` — incremental decoder with per-layer K/V cache
 - `bdc67b8` — preflight all Qwen2 GGUF tensor descriptors before weight allocation\n- `ffd1786` — synthetic Qwen2 GGUF loader fixture and end-to-end prefill test\n- `80469e5` — Qwen2 GGUF metadata and tensor-name loader\n- `c95e01a` — prefill-only stacked Qwen2 forward path
 - `62f22b5` — token embedding lookup and Qwen2 final logits projection
 - `2f1217e` — first Qwen2 decoder block, prefill-only
@@ -79,7 +84,10 @@
 - `ember::architectures::qwen2::decoder_layer` implements one prefill-only decoder block over `[sequence, hidden_size]` activations. It validates config/weights, applies input RMSNorm, Q/K/V projections, RoPE, causal GQA, output projection and attention residual, post-attention RMSNorm, MLP, and MLP residual. It recomputes the full prefix attention for each call and does not expose or retain a KV cache.
 - `ember::ops::embedding_lookup` gathers requested rows from a `[vocabulary_size, hidden_size]` matrix, validates every `uint32_t` token ID before allocation, preserves order and repeats, and returns `[sequence, hidden_size]`.
 - `ember::architectures::qwen2::project_logits` applies final learned RMSNorm and a vocabulary-by-hidden linear projection. Tied embeddings are supported by passing the same tensor as the embedding table and LM-head matrix.
-- `ember::architectures::qwen2::forward_logits` accepts token IDs, token embeddings, an ordered vector of decoder-layer weights, final RMSNorm, and an optional untied LM-head matrix. It validates model/layer dimensions, runs embedding lookup and every block in order, and returns raw F32 `[sequence, vocabulary_size]` logits. If the LM-head matrix is absent, the embedding matrix is reused. This is a full prefill forward path for caller-supplied synthetic or in-memory F32 weights; it is not a model loader, cache, sampler, or text-generation session.
+- `ember::architectures::qwen2::forward_logits` runs full-prompt prefill and returns raw F32 `[sequence, vocabulary_size]` logits.
+- `decoder_layer_step` appends one token's RoPE-transformed K/V tensors to a per-layer cache and attends over the cached prefix. It validates cache positions and returns a new cache rather than mutating the old one.
+- `forward_token_logits` applies one token through every layer and commits all layer caches only after the complete model forward and logits projection succeed.
+- `sampling::greedy_sample` deterministically selects the lowest token ID among equal maximum logits and rejects empty or non-finite logits. `qwen2::generate_greedy` processes the prompt, generates up to the requested number of new tokens, and stops before appending a configured EOS token. The generated output is token IDs; callers still use the tokenizer to decode text.
 - The Qwen2 tokenizer implements the reversible byte-to-Unicode mapping, ranked BPE merges, special-token segmentation, byte fallback, and decoding. ICU is used for NFC normalization and PCRE2 for the Unicode-aware pre-tokenizer regex; neither is an inference runtime.
 
 ### Computation graph
@@ -128,21 +136,21 @@ GitHub Actions run [#51910662903](https://github.com/okyanus-11/Ember/actions/ru
 
 ## Known limitations
 
-- The Qwen2 GGUF loader is covered with a tiny synthetic one-layer file, not a published checkpoint. The forward path is prefill-only and has no persistent KV cache, sampler, or text-generation loop.
+- The Qwen2 GGUF loader and generation path are covered with tiny synthetic weights/files, not a published checkpoint. A real Qwen2 GGUF model has not yet been loaded or compared against reference logits. Greedy generation returns token IDs and is not yet connected to tokenizer decoding or chat templates.
 - GGUF support includes v3 little-endian metadata/descriptors, F32/F16/BF16/Q4_0 conversion, and a strict Qwen2 metadata/tensor mapping loader. Other quantized block types and sharded files are not decoded.
 - The tokenizer is currently limited to the GPT-2 byte-level BPE plus Qwen2 pre-tokenizer metadata contract. SentencePiece/Unigram, Llama-specific, WordPiece, and other tokenizer families are not supported.
 - Graph execution is eager and stores intermediate tensors; no memory planner, graph optimizer, operator fusion, batching, or multithreading exists.
 - No SIMD specialization, GPU backend, model registry/downloader, CLI, API, SDK, or browser-based Web UI exists. The optional Web UI is planned and specified in [WEB_UI.md](WEB_UI.md); it is not an MVP prerequisite.
-- Ember can construct a Qwen2 model from a supported GGUF file, but a real published checkpoint has not yet been tested end to end. MVP acceptance criteria are not met.
+- Ember can load a synthetic Qwen2 GGUF fixture and generate token IDs from synthetic weights, but a published checkpoint has not been tested end to end. The loader and generation path are not yet proven against a real model. MVP acceptance criteria are not met.
 
 ## Next task
 
-Implement **incremental Qwen2 decoding with a persistent per-layer KV cache**:
+Complete the first **real-checkpoint text-generation vertical slice**:
 
-1. Add an explicit cache type that owns each layer's key/value tensors and tracks the next absolute token position.
-2. Add a one-token decoder path that applies RoPE at the cache position, appends K/V, and attends over the cached prefix without recomputing earlier tokens.
-3. Validate cache shape, layer count, position consistency, and allocation bounds.
-4. Compare token-by-token logits with the corresponding positions from full prefill on deterministic synthetic weights.
-5. Add a small greedy sampler and stop-token handling only after the incremental logits agree with prefill.
+1. Connect GGUF loading and Qwen2 tokenizer construction through one checkpoint API without duplicating parsing or losing tokenizer metadata.
+2. Add tokenizer-aware prompt encoding and generated-token decoding around generate_greedy.
+3. Obtain a small, license-compatible Qwen2 GGUF checkpoint and validate the exact tensor-name/dimension assumptions against it.
+4. Compare Ember's logits against a trustworthy reference on deterministic inputs; document tolerances and fix any layout or RoPE mismatches.
+5. Add a reproducible integration test that can run in CI with a small fixture and a separately documented opt-in real-model validation command.
 
-After that, load a published Qwen2 GGUF checkpoint and compare logits with a trusted reference before claiming real-model compatibility.
+Only after real-model compatibility is established should work move to CLI/model management and the local HTTP API. Keep CUDA and the optional browser UI behind the CPU correctness milestone.
