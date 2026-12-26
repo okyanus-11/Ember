@@ -3,6 +3,7 @@
 #include "ember/ops/activation.hpp"
 #include "ember/ops/attention.hpp"
 #include "ember/ops/linear.hpp"
+#include "ember/architectures/qwen2/mlp.hpp"
 #include "ember/ops/elementwise.hpp"
 #include "ember/ops/matmul.hpp"
 #include "ember/ops/normalization.hpp"
@@ -438,6 +439,72 @@ void rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values() {
 
 
 
+
+
+void qwen2_mlp_composes_gate_up_swiglu_and_down_projections() {
+    const ember::Tensor input(ember::Shape{1, 2}, std::vector<float>{1.0F, 2.0F});
+    const ember::Tensor identity(ember::Shape{2, 2},
+        std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
+    const ember::architectures::qwen2::MlpWeights weights{identity, identity, identity};
+    const ember::Tensor output = ember::architectures::qwen2::mlp(input, weights);
+    CHECK(output.shape() == input.shape());
+    check_near(output.at(0), static_cast<float>(1.0 / (1.0 + std::exp(-1.0))));
+    check_near(output.at(1), static_cast<float>(4.0 / (1.0 + std::exp(-2.0))));
+}
+
+void qwen2_mlp_supports_projection_biases() {
+    const ember::Tensor input(ember::Shape{1, 1}, std::vector<float>{1.0F});
+    const ember::architectures::qwen2::MlpWeights weights{
+        ember::Tensor(ember::Shape{1, 1}, std::vector<float>{1.0F}),
+        ember::Tensor(ember::Shape{1, 1}, std::vector<float>{2.0F}),
+        ember::Tensor(ember::Shape{1, 1}, std::vector<float>{3.0F}),
+        ember::Tensor(ember::Shape{1}, std::vector<float>{0.5F}),
+        ember::Tensor(ember::Shape{1}, std::vector<float>{-0.5F}),
+        ember::Tensor(ember::Shape{1}, std::vector<float>{1.0F})};
+    const ember::Tensor output = ember::architectures::qwen2::mlp(input, weights);
+    const double activated = 1.5 / (1.0 + std::exp(-1.5));
+    check_near(output.at(0), static_cast<float>(1.0 + 3.0 * activated));
+}
+
+void qwen2_mlp_supports_empty_sequence_batches() {
+    const ember::Tensor input(ember::Shape{0, 2});
+    const ember::Tensor gate(ember::Shape{3, 2});
+    const ember::Tensor up(ember::Shape{3, 2});
+    const ember::Tensor down(ember::Shape{2, 3});
+    const ember::architectures::qwen2::MlpWeights weights{gate, up, down};
+    const ember::Tensor output = ember::architectures::qwen2::mlp(input, weights);
+    CHECK(output.shape() == input.shape());
+    CHECK(output.empty());
+}
+
+void qwen2_mlp_rejects_incompatible_weights_and_biases() {
+    const ember::Tensor input(ember::Shape{1, 2}, std::vector<float>{1.0F, 2.0F});
+    const ember::Tensor gate(ember::Shape{3, 2});
+    const ember::Tensor up_wrong(ember::Shape{2, 2});
+    const ember::Tensor down(ember::Shape{2, 3});
+    const ember::Tensor down_wrong(ember::Shape{1, 3});
+    const ember::Tensor identity_gate(ember::Shape{3, 2});
+    const ember::Tensor identity_up(ember::Shape{3, 2});
+    const ember::Tensor bad_bias(ember::Shape{1, 3});
+    const ember::Tensor rank_one_input(ember::Shape{2}, std::vector<float>{1.0F, 2.0F});
+    expect_throws<std::invalid_argument>([&] {
+        const ember::architectures::qwen2::MlpWeights weights{gate, up_wrong, down};
+        (void)ember::architectures::qwen2::mlp(input, weights);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        const ember::architectures::qwen2::MlpWeights weights{identity_gate, identity_up, down_wrong};
+        (void)ember::architectures::qwen2::mlp(input, weights);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        const ember::architectures::qwen2::MlpWeights weights{
+            identity_gate, identity_up, down, bad_bias};
+        (void)ember::architectures::qwen2::mlp(input, weights);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        const ember::architectures::qwen2::MlpWeights weights{gate, gate, down};
+        (void)ember::architectures::qwen2::mlp(rank_one_input, weights);
+    });
+}
 
 void linear_projects_rows_with_output_by_input_weights_and_bias() {
     const ember::Tensor input(ember::Shape{2, 3},
@@ -993,7 +1060,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 63> tests{{
+    const std::array<TestCase, 67> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -1037,6 +1104,11 @@ int main() {
         {"causal attention supports incremental offsets", causal_attention_supports_incremental_position_offsets},
         {"causal attention preserves empty query sequences", causal_attention_preserves_empty_query_sequences},
         {"causal attention rejects invalid inputs", causal_attention_rejects_invalid_shapes_heads_positions_and_values},
+
+        {"Qwen2 MLP composes gate up SwiGLU and down projections", qwen2_mlp_composes_gate_up_swiglu_and_down_projections},
+        {"Qwen2 MLP supports projection biases", qwen2_mlp_supports_projection_biases},
+        {"Qwen2 MLP supports empty sequences", qwen2_mlp_supports_empty_sequence_batches},
+        {"Qwen2 MLP rejects incompatible weights and biases", qwen2_mlp_rejects_incompatible_weights_and_biases},
         {"linear projects rows with output-by-input weights and bias", linear_projects_rows_with_output_by_input_weights_and_bias},
         {"linear supports no bias and empty inner dimensions", linear_supports_no_bias_and_empty_inner_dimensions},
         {"linear rejects invalid ranks dimensions and bias", linear_rejects_invalid_ranks_dimensions_and_bias},

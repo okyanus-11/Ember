@@ -17,6 +17,7 @@ add_library(ember_engine STATIC
     engine/src/matmul.cpp
     engine/src/normalization.cpp
     engine/src/reduction.cpp
+    engine/src/qwen2_mlp.cpp
     engine/src/rope.cpp
     engine/src/softmax.cpp
     engine/src/tensor.cpp
