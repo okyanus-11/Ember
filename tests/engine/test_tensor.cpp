@@ -1339,12 +1339,12 @@ void gguf_parser_checks_tensor_offsets_and_payload_bounds() {
     });
 }
 
-void gguf_parser_distinguishes_quantized_descriptors_from_payload_support() {
+void gguf_parser_distinguishes_unsupported_quantized_descriptors() {
     GgufFixtureOptions quantized;
-    quantized.tensor_type = 2;
+    quantized.tensor_type = 12; // Q4_K remains unsupported in this increment.
     const auto bytes = make_gguf_fixture(quantized);
     const auto file = ember::formats::GgufParser::parse(bytes);
-    CHECK(file.tensor("weight").type == 2);
+    CHECK(file.tensor("weight").type == 12);
     CHECK(!file.tensor("weight").byte_size.has_value());
     expect_throws<ember::formats::GgufError>([&] {
         (void)file.tensor_data(bytes, "weight");
@@ -1428,9 +1428,50 @@ void gguf_parser_decodes_bf16_to_f32_with_subnormals_and_special_values() {
     CHECK(std::isnan(decoded.at(8)));
 }
 
-void gguf_parser_keeps_quantized_tensor_decoding_unsupported() {
+void gguf_parser_decodes_q4_0_packed_nibbles() {
     GgufFixtureOptions options;
     options.tensor_type = 2;
+    options.dimension_count = 1;
+    options.dimensions = ember::Shape{32};
+    options.use_raw_tensor_payload = true;
+    options.raw_tensor_payload = {0x00, 0x38}; // F16 scale = 0.5.
+    for (std::uint8_t index = 0; index < 16; ++index) {
+        options.raw_tensor_payload.push_back(static_cast<std::uint8_t>(
+            ((15U - index) << 4U) | index));
+    }
+
+    const auto bytes = make_gguf_fixture(options);
+    const auto file = ember::formats::GgufParser::parse(bytes);
+    CHECK(file.tensor("weight").byte_size == 18U);
+    const ember::Tensor decoded = file.load_f32_tensor(bytes, "weight");
+    CHECK(decoded.shape() == ember::Shape({32}));
+    for (std::size_t index = 0; index < 16; ++index) {
+        check_near(decoded.at(index), (static_cast<float>(index) - 8.0F) * 0.5F);
+        check_near(decoded.at(index + 16), (7.0F - static_cast<float>(index)) * 0.5F);
+    }
+
+    GgufFixtureOptions invalid_shape;
+    invalid_shape.tensor_type = 2;
+    invalid_shape.dimension_count = 1;
+    invalid_shape.dimensions = ember::Shape{31};
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(make_gguf_fixture(invalid_shape));
+    });
+
+    GgufFixtureOptions truncated;
+    truncated.tensor_type = 2;
+    truncated.dimension_count = 1;
+    truncated.dimensions = ember::Shape{32};
+    truncated.use_raw_tensor_payload = true;
+    truncated.raw_tensor_payload = {0x00, 0x38};
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(make_gguf_fixture(truncated));
+    });
+}
+
+void gguf_parser_keeps_q4_k_tensor_decoding_unsupported() {
+    GgufFixtureOptions options;
+    options.tensor_type = 12;
     const auto bytes = make_gguf_fixture(options);
     const auto file = ember::formats::GgufParser::parse(bytes);
     expect_throws<ember::formats::GgufError>([&] {
@@ -1451,7 +1492,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 83> tests{{
+    const std::array<TestCase, 84> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -1534,11 +1575,12 @@ int main() {
         {"GGUF parser rejects invalid alignment and duplicates", gguf_parser_rejects_invalid_alignment_and_duplicate_metadata},
         {"GGUF parser rejects malformed descriptors", gguf_parser_rejects_bad_dimensions_names_and_array_types},
         {"GGUF parser validates tensor bounds", gguf_parser_checks_tensor_offsets_and_payload_bounds},
-        {"GGUF parser distinguishes quantized descriptors", gguf_parser_distinguishes_quantized_descriptors_from_payload_support},
+        {"GGUF parser distinguishes unsupported quantized descriptors", gguf_parser_distinguishes_unsupported_quantized_descriptors},
         {"GGUF parser accepts metadata-only files", gguf_parser_accepts_metadata_only_files_without_tensor_blob},
         {"GGUF parser decodes F16 subnormals and special values", gguf_parser_decodes_f16_to_f32_with_subnormals_and_special_values},
         {"GGUF parser decodes BF16 subnormals and special values", gguf_parser_decodes_bf16_to_f32_with_subnormals_and_special_values},
-        {"GGUF parser leaves quantized tensor decoding unsupported", gguf_parser_keeps_quantized_tensor_decoding_unsupported},
+        {"GGUF parser decodes Q4_0 packed nibbles", gguf_parser_decodes_q4_0_packed_nibbles},
+        {"GGUF parser keeps Q4_K decoding unsupported", gguf_parser_keeps_q4_k_tensor_decoding_unsupported},
     }};
 
     std::size_t failures = 0;
