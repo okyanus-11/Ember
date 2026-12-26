@@ -462,8 +462,12 @@ void rms_norm_last_dim_supports_higher_rank_and_empty_batches() {
     check_near(result.at(1), 1.1313708F);
     check_near(result.at(2), 0.0F);
     check_near(result.at(3), 1.4142132F);
-    check_near(result.at(4), 0.6246950F);
-    check_near(result.at(5), 1.4992680F);
+    const float third_row_rms = std::sqrt(84.5F + 1.0e-6F);
+    check_near(result.at(4), 5.0F / third_row_rms);
+    check_near(result.at(5), 12.0F / third_row_rms);
+    const float fourth_row_rms = std::sqrt(144.5F + 1.0e-6F);
+    check_near(result.at(6), 8.0F / fourth_row_rms);
+    check_near(result.at(7), 15.0F / fourth_row_rms);
     const ember::Tensor empty_batch(ember::Shape{0, 2});
     CHECK(ember::ops::rms_norm_last_dim(empty_batch, 1.0e-6F).empty());
 }
