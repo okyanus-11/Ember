@@ -432,6 +432,67 @@ void rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values() {
 }
 
 
+
+void rms_norm_last_dim_normalizes_each_matrix_row() {
+    const ember::Tensor input(ember::Shape{2, 2}, std::vector<float>{3.0F, 4.0F, 0.0F, 2.0F});
+    const ember::Tensor result = ember::ops::rms_norm_last_dim(input, 1.0e-6F);
+    CHECK(result.shape() == input.shape());
+    check_near(result.at(0), 0.8485281F);
+    check_near(result.at(1), 1.1313708F);
+    check_near(result.at(2), 0.0F);
+    check_near(result.at(3), 1.4142132F);
+}
+
+void rms_norm_last_dim_applies_shared_weights() {
+    const ember::Tensor input(ember::Shape{2, 2}, std::vector<float>{1.0F, 0.0F, 0.0F, 2.0F});
+    const ember::Tensor weight(ember::Shape{2}, std::vector<float>{2.0F, 3.0F});
+    const ember::Tensor result = ember::ops::rms_norm_last_dim(input, weight, 1.0e-6F);
+    check_near(result.at(0), 2.0F / std::sqrt(0.5F + 1.0e-6F));
+    check_near(result.at(1), 0.0F);
+    check_near(result.at(2), 0.0F);
+    check_near(result.at(3), 6.0F / std::sqrt(2.0F + 1.0e-6F));
+}
+
+void rms_norm_last_dim_supports_higher_rank_and_empty_batches() {
+    const ember::Tensor input(ember::Shape{2, 2, 2},
+        std::vector<float>{3.0F, 4.0F, 0.0F, 2.0F, 5.0F, 12.0F, 8.0F, 15.0F});
+    const ember::Tensor result = ember::ops::rms_norm_last_dim(input, 1.0e-6F);
+    CHECK(result.shape() == input.shape());
+    check_near(result.at(0), 0.8485281F);
+    check_near(result.at(1), 1.1313708F);
+    check_near(result.at(2), 0.0F);
+    check_near(result.at(3), 1.4142132F);
+    check_near(result.at(4), 0.6246950F);
+    check_near(result.at(5), 1.4992680F);
+    const ember::Tensor empty_batch(ember::Shape{0, 2});
+    CHECK(ember::ops::rms_norm_last_dim(empty_batch, 1.0e-6F).empty());
+}
+
+void rms_norm_last_dim_rejects_invalid_inputs() {
+    const ember::Tensor scalar(ember::Shape{}, std::vector<float>{1.0F});
+    const ember::Tensor matrix(ember::Shape{1, 2}, std::vector<float>{1.0F, 2.0F});
+    const ember::Tensor wrong_weight(ember::Shape{2, 1}, std::vector<float>{1.0F, 1.0F});
+    const ember::Tensor non_finite_weight(
+        ember::Shape{2}, std::vector<float>{1.0F, std::numeric_limits<float>::quiet_NaN()});
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::rms_norm_last_dim(scalar, 1.0e-6F);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::rms_norm_last_dim(matrix, wrong_weight, 1.0e-6F);
+    });
+    expect_throws<std::invalid_argument>([&] {
+        (void)ember::ops::rms_norm_last_dim(matrix, 0.0F);
+    });
+    expect_throws<std::domain_error>([&] {
+        (void)ember::ops::rms_norm_last_dim(matrix, non_finite_weight, 1.0e-6F);
+    });
+    const ember::Tensor non_finite_input(
+        ember::Shape{1, 2}, std::vector<float>{1.0F, std::numeric_limits<float>::infinity()});
+    expect_throws<std::domain_error>([&] {
+        (void)ember::ops::rms_norm_last_dim(non_finite_input, 1.0e-6F);
+    });
+}
+
 void graph_composes_elementwise_and_softmax_operators() {
     ember::graph::Graph graph;
     const auto input = graph.input("tokens", ember::Shape{3});
@@ -680,7 +741,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 44> tests{{
+    const std::array<TestCase, 48> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -710,6 +771,10 @@ int main() {
         {"RMSNorm applies learned weights", rms_norm_applies_learned_weights},
         {"RMSNorm handles empty vector", rms_norm_handles_empty_vectors},
         {"RMSNorm rejects invalid inputs", rms_norm_rejects_invalid_shapes_epsilon_and_non_finite_values},
+        {"RMSNorm last dimension normalizes matrix rows", rms_norm_last_dim_normalizes_each_matrix_row},
+        {"RMSNorm last dimension applies shared weights", rms_norm_last_dim_applies_shared_weights},
+        {"RMSNorm last dimension supports higher rank and empty batches", rms_norm_last_dim_supports_higher_rank_and_empty_batches},
+        {"RMSNorm last dimension rejects invalid inputs", rms_norm_last_dim_rejects_invalid_inputs},
         {"graph composes elementwise and softmax operators", graph_composes_elementwise_and_softmax_operators},
         {"graph executes matrix multiplication", graph_executes_matrix_multiplication},
         {"graph executes weighted RMSNorm", graph_executes_weighted_rms_norm},
