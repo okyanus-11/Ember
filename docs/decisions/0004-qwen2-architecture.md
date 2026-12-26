@@ -61,6 +61,18 @@ https://huggingface.co/docs/transformers/model_doc/qwen2
 - Treat chat templates and instruction formatting as separate functionality
   from the base model's forward pass.
 
+## Real GGUF validation target
+
+Use the official [Qwen/Qwen2.5-0.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) repository as the first real-checkpoint validation target. Its model card identifies the architecture as Qwen2 and the license as Apache-2.0. The repository currently lists the file `qwen2.5-0.5b-instruct-q4_0.gguf` at approximately 429 MB. Q4_0 is selected because Ember already decodes Q4_0, F16, BF16, and F32 into its own F32 tensors; Q4_K_M and other K-quants are not supported by Ember yet.
+
+This is a validation target, not a compatibility claim. Before accepting the model:
+- Record the exact Hugging Face revision and the downloaded file's SHA-256.
+- Confirm every tensor type is supported by Ember and every expected Qwen2 tensor name is present.
+- Compare logits with a trustworthy reference implementation in development-only tests.
+- Do not commit the model binary or redistribute weights as part of the source repository.
+
+See [REAL_MODEL_VALIDATION.md](../REAL_MODEL_VALIDATION.md) for the validation procedure and current status.
+
 ## Consequences
 
 - Qwen2.5-0.5B-Instruct is a reference target, not a claim of current model
