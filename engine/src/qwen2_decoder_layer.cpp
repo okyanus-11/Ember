@@ -7,6 +7,7 @@
 #include "ember/ops/rope.hpp"
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -90,6 +91,36 @@ void validate_mlp_weights(const MlpWeights& weights, const std::size_t hidden_si
         std::vector<float>(values.begin(), values.end()));
 }
 
+[[nodiscard]] Tensor append_cache(
+    const std::optional<Tensor>& cached,
+    const Tensor& current,
+    const std::size_t position,
+    const std::size_t heads,
+    const std::size_t head_dimension,
+    const char* label) {
+    if (current.rank() != 3 || current.shape() != Shape{1, heads, head_dimension}) {
+        throw std::invalid_argument(std::string("Qwen2 current ") + label + " shape is invalid");
+    }
+    if (!cached.has_value()) {
+        if (position != 0) {
+            throw std::invalid_argument("Qwen2 KV cache is empty at a nonzero position");
+        }
+        return current;
+    }
+    if (cached->rank() != 3 || cached->shape()[0] != position
+        || cached->shape()[1] != heads || cached->shape()[2] != head_dimension) {
+        throw std::invalid_argument(std::string("Qwen2 cached ") + label + " shape or position is inconsistent");
+    }
+    if (position == std::numeric_limits<std::size_t>::max()) {
+        throw std::overflow_error("Qwen2 KV cache sequence length overflows size_t");
+    }
+    Tensor result(Shape{position + 1, heads, head_dimension});
+    std::copy(cached->values().begin(), cached->values().end(), result.values().begin());
+    std::copy(current.values().begin(), current.values().end(),
+        result.values().begin() + static_cast<std::ptrdiff_t>(cached->size()));
+    return result;
+}
+
 }  // namespace
 
 void validate_decoder_layer(
@@ -153,6 +184,53 @@ Tensor decoder_layer(
         after_attention, weights.post_attention_layer_norm_weight, config.rms_norm_epsilon);
     const Tensor mlp_output = mlp(post_attention_norm, weights.mlp);
     return ops::add(after_attention, mlp_output);
+}
+
+
+std::pair<Tensor, LayerKvCache> decoder_layer_step(
+    const Tensor& hidden_state,
+    const DecoderLayerConfig& config,
+    const DecoderLayerWeights& weights,
+    const LayerKvCache& cache,
+    const std::size_t position) {
+    if (hidden_state.rank() != 2 || hidden_state.shape()[0] != 1
+        || hidden_state.shape()[1] != config.hidden_size) {
+        throw std::invalid_argument("Qwen2 incremental decoder input must have shape [1, hidden_size]");
+    }
+    if (cache.keys.has_value() != cache.values.has_value()) {
+        throw std::invalid_argument("Qwen2 KV cache must contain both keys and values");
+    }
+    validate_decoder_layer(config, weights);
+    const std::size_t head_dimension = config.hidden_size / config.attention_heads;
+
+    const Tensor normalized = ops::rms_norm_last_dim(
+        hidden_state, weights.input_layer_norm_weight, config.rms_norm_epsilon);
+    const Tensor query_projection = project(normalized, weights.query_projection);
+    const Tensor key_projection = project(normalized, weights.key_projection);
+    const Tensor value_projection = project(normalized, weights.value_projection);
+
+    Tensor queries = split_heads(query_projection, config.attention_heads, head_dimension);
+    Tensor keys = split_heads(key_projection, config.key_value_heads, head_dimension);
+    const Tensor values = split_heads(value_projection, config.key_value_heads, head_dimension);
+    queries = ops::apply_rope(queries, config.rope_theta, position);
+    keys = ops::apply_rope(keys, config.rope_theta, position);
+
+    LayerKvCache next_cache;
+    next_cache.keys = append_cache(
+        cache.keys, keys, position, config.key_value_heads, head_dimension, "keys");
+    next_cache.values = append_cache(
+        cache.values, values, position, config.key_value_heads, head_dimension, "values");
+
+    const Tensor attention = ops::causal_attention(
+        queries, *next_cache.keys, *next_cache.values, position);
+    const Tensor attention_flat = flatten_heads(attention);
+    const Tensor projected_attention = project(attention_flat, weights.output_projection);
+    const Tensor after_attention = ops::add(hidden_state, projected_attention);
+    const Tensor post_attention_norm = ops::rms_norm_last_dim(
+        after_attention, weights.post_attention_layer_norm_weight, config.rms_norm_epsilon);
+    const Tensor mlp_output = mlp(post_attention_norm, weights.mlp);
+    Tensor output = ops::add(after_attention, mlp_output);
+    return {std::move(output), std::move(next_cache)};
 }
 
 }  // namespace ember::architectures::qwen2
