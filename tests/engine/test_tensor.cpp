@@ -41,6 +41,8 @@ struct GgufFixtureOptions {
     std::uint32_t alignment_type{4};
     std::uint64_t tensor_offset{0};
     std::uint32_t tensor_type{0};
+    bool use_raw_tensor_payload{false};
+    std::vector<std::uint8_t> raw_tensor_payload;
     std::uint32_t dimension_count{2};
     ember::Shape dimensions{2, 2};
     bool include_alignment{true};
@@ -111,11 +113,15 @@ private:
         file.u32(options.tensor_type);
         file.u64(options.tensor_offset);
         file.pad_to(32);
-        file.f32(1.0F);
-        file.f32(2.0F);
-        if (!options.truncate_tensor) {
-            file.f32(3.0F);
-            file.f32(4.0F);
+        if (options.use_raw_tensor_payload) {
+            for (const std::uint8_t value : options.raw_tensor_payload) file.u8(value);
+        } else {
+            file.f32(1.0F);
+            file.f32(2.0F);
+            if (!options.truncate_tensor) {
+                file.f32(3.0F);
+                file.f32(4.0F);
+            }
         }
     }
     return std::move(file).take();
@@ -1345,9 +1351,86 @@ void gguf_parser_distinguishes_quantized_descriptors_from_payload_support() {
     });
 }
 
-void gguf_parser_rejects_non_f32_tensor_decoding() {
+void gguf_parser_decodes_f16_to_f32_with_subnormals_and_special_values() {
     GgufFixtureOptions options;
-    options.tensor_type = 1; // F16 is described but not decoded into Tensor yet.
+    options.tensor_type = 1;
+    options.dimension_count = 1;
+    options.dimensions = ember::Shape{9};
+    options.use_raw_tensor_payload = true;
+    options.raw_tensor_payload = {
+        0x00, 0x3c, // +1
+        0x00, 0xc0, // -2
+        0x01, 0x00, // smallest positive subnormal
+        0x01, 0x80, // smallest negative subnormal
+        0x00, 0x00, // +0
+        0x00, 0x80, // -0
+        0x00, 0x7c, // +infinity
+        0x00, 0xfc, // -infinity
+        0x00, 0x7e  // quiet NaN
+    };
+    const auto bytes = make_gguf_fixture(options);
+    const auto file = ember::formats::GgufParser::parse(bytes);
+    CHECK(file.tensor("weight").byte_size == 18U);
+    const ember::Tensor decoded = file.load_f32_tensor(bytes, "weight");
+    CHECK(decoded.shape() == ember::Shape({9}));
+    CHECK(decoded.at(0) == 1.0F);
+    CHECK(decoded.at(1) == -2.0F);
+    CHECK(decoded.at(2) == std::ldexp(1.0F, -24));
+    CHECK(decoded.at(3) == -std::ldexp(1.0F, -24));
+    CHECK(decoded.at(4) == 0.0F && !std::signbit(decoded.at(4)));
+    CHECK(decoded.at(5) == 0.0F && std::signbit(decoded.at(5)));
+    CHECK(std::isinf(decoded.at(6)) && !std::signbit(decoded.at(6)));
+    CHECK(std::isinf(decoded.at(7)) && std::signbit(decoded.at(7)));
+    CHECK(std::isnan(decoded.at(8)));
+
+    GgufFixtureOptions truncated;
+    truncated.tensor_type = 1;
+    truncated.dimension_count = 1;
+    truncated.dimensions = ember::Shape{9};
+    truncated.use_raw_tensor_payload = true;
+    truncated.raw_tensor_payload = {0x00, 0x3c};
+    const auto truncated_bytes = make_gguf_fixture(truncated);
+    expect_throws<ember::formats::GgufError>([&] {
+        (void)ember::formats::GgufParser::parse(truncated_bytes);
+    });
+}
+
+void gguf_parser_decodes_bf16_to_f32_with_subnormals_and_special_values() {
+    GgufFixtureOptions options;
+    options.tensor_type = 30;
+    options.dimension_count = 1;
+    options.dimensions = ember::Shape{9};
+    options.use_raw_tensor_payload = true;
+    options.raw_tensor_payload = {
+        0x80, 0x3f, // +1
+        0x00, 0xc0, // -2
+        0x01, 0x00, // smallest positive subnormal
+        0x01, 0x80, // smallest negative subnormal
+        0x00, 0x00, // +0
+        0x00, 0x80, // -0
+        0x80, 0x7f, // +infinity
+        0x80, 0xff, // -infinity
+        0xc1, 0x7f  // NaN
+    };
+    const auto bytes = make_gguf_fixture(options);
+    const auto file = ember::formats::GgufParser::parse(bytes);
+    CHECK(file.tensor("weight").byte_size == 18U);
+    const ember::Tensor decoded = file.load_f32_tensor(bytes, "weight");
+    CHECK(decoded.shape() == ember::Shape({9}));
+    CHECK(decoded.at(0) == 1.0F);
+    CHECK(decoded.at(1) == -2.0F);
+    CHECK(decoded.at(2) == std::ldexp(1.0F, -133));
+    CHECK(decoded.at(3) == -std::ldexp(1.0F, -133));
+    CHECK(decoded.at(4) == 0.0F && !std::signbit(decoded.at(4)));
+    CHECK(decoded.at(5) == 0.0F && std::signbit(decoded.at(5)));
+    CHECK(std::isinf(decoded.at(6)) && !std::signbit(decoded.at(6)));
+    CHECK(std::isinf(decoded.at(7)) && std::signbit(decoded.at(7)));
+    CHECK(std::isnan(decoded.at(8)));
+}
+
+void gguf_parser_keeps_quantized_tensor_decoding_unsupported() {
+    GgufFixtureOptions options;
+    options.tensor_type = 2;
     const auto bytes = make_gguf_fixture(options);
     const auto file = ember::formats::GgufParser::parse(bytes);
     expect_throws<ember::formats::GgufError>([&] {
@@ -1368,7 +1451,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 81> tests{{
+    const std::array<TestCase, 83> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -1453,7 +1536,9 @@ int main() {
         {"GGUF parser validates tensor bounds", gguf_parser_checks_tensor_offsets_and_payload_bounds},
         {"GGUF parser distinguishes quantized descriptors", gguf_parser_distinguishes_quantized_descriptors_from_payload_support},
         {"GGUF parser accepts metadata-only files", gguf_parser_accepts_metadata_only_files_without_tensor_blob},
-        {"GGUF parser decodes F32 and rejects other dtypes", gguf_parser_rejects_non_f32_tensor_decoding},
+        {"GGUF parser decodes F16 subnormals and special values", gguf_parser_decodes_f16_to_f32_with_subnormals_and_special_values},
+        {"GGUF parser decodes BF16 subnormals and special values", gguf_parser_decodes_bf16_to_f32_with_subnormals_and_special_values},
+        {"GGUF parser leaves quantized tensor decoding unsupported", gguf_parser_keeps_quantized_tensor_decoding_unsupported},
     }};
 
     std::size_t failures = 0;

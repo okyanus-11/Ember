@@ -67,8 +67,8 @@ struct GgufFile final {
     /// decoded by this first parser increment.
     [[nodiscard]] std::span<const std::byte> tensor_data(
         std::span<const std::byte> source, std::string_view name) const;
-    /// Decode a rank-preserving F32 payload into Ember-owned tensor storage.
-    /// Other GGUF tensor types are rejected; quantized blocks are not dequantized.
+    /// Decode supported F32, F16, or BF16 payloads into rank-preserving
+    /// Ember-owned F32 tensor storage. Quantized blocks remain unsupported.
     [[nodiscard]] Tensor load_f32_tensor(
         std::span<const std::byte> source, std::string_view name) const;
 };

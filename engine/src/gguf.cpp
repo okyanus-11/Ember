@@ -213,26 +213,80 @@ std::span<const std::byte> GgufFile::tensor_data(
     return source.subspan(start, size);
 }
 
+[[nodiscard]] std::uint32_t f16_to_f32_bits(const std::uint16_t half) noexcept {
+    const std::uint32_t sign = static_cast<std::uint32_t>(half & 0x8000U) << 16U;
+    const std::uint32_t exponent = (half >> 10U) & 0x1fU;
+    std::uint32_t mantissa = half & 0x03ffU;
+
+    if (exponent == 0U) {
+        if (mantissa == 0U) return sign;
+
+        int unbiased_exponent = -14;
+        while ((mantissa & 0x0400U) == 0U) {
+            mantissa <<= 1U;
+            --unbiased_exponent;
+        }
+        mantissa &= 0x03ffU;
+        const auto f32_exponent = static_cast<std::uint32_t>(unbiased_exponent + 127);
+        return sign | (f32_exponent << 23U) | (mantissa << 13U);
+    }
+
+    if (exponent == 0x1fU) {
+        return sign | 0x7f800000U | (mantissa << 13U);
+    }
+
+    const std::uint32_t f32_exponent = exponent + 112U;
+    return sign | (f32_exponent << 23U) | (mantissa << 13U);
+}
+
+[[nodiscard]] std::uint16_t read_u16_le(
+    const std::span<const std::byte> payload,
+    const std::size_t offset) noexcept {
+    const auto low = std::to_integer<std::uint16_t>(payload[offset]);
+    const auto high = std::to_integer<std::uint16_t>(payload[offset + 1]);
+    return static_cast<std::uint16_t>(low | (high << 8U));
+}
+
+
 Tensor GgufFile::load_f32_tensor(
     std::span<const std::byte> source, std::string_view name) const {
     const auto& info = tensor(name);
-    if (info.type != 0) {
-        throw GgufError("only GGUF F32 tensors can be decoded into Ember::Tensor currently");
+    if (info.type != 0 && info.type != 1 && info.type != 30) {
+        throw GgufError("GGUF tensor decoding supports F32, F16, and BF16 only");
     }
+
     const auto payload = tensor_data(source, name);
-    if (payload.size() % sizeof(float) != 0) {
-        throw GgufError("GGUF F32 payload byte count is not divisible by four");
+    const std::size_t element_size = info.type == 0 ? 4U : 2U;
+    if (payload.size() % element_size != 0) {
+        throw GgufError("GGUF tensor payload byte count is not divisible by its element size");
+    }
+
+    const std::size_t element_count = checked_elements(info.dimensions);
+    if (payload.size() / element_size != element_count) {
+        throw GgufError("GGUF tensor payload element count does not match its dimensions");
     }
 
     std::vector<float> values;
-    values.reserve(payload.size() / sizeof(float));
-    for (std::size_t offset = 0; offset < payload.size(); offset += sizeof(float)) {
-        std::uint32_t bits = 0;
-        for (unsigned int byte = 0; byte < 4; ++byte) {
-            bits |= static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(payload[offset + byte]))
-                << (byte * 8U);
+    values.reserve(element_count);
+    if (info.type == 0) {
+        for (std::size_t offset = 0; offset < payload.size(); offset += 4U) {
+            std::uint32_t bits = 0;
+            for (unsigned int byte = 0; byte < 4; ++byte) {
+                bits |= static_cast<std::uint32_t>(
+                    std::to_integer<std::uint8_t>(payload[offset + byte])) << (byte * 8U);
+            }
+            values.push_back(std::bit_cast<float>(bits));
         }
-        values.push_back(std::bit_cast<float>(bits));
+    } else if (info.type == 1) {
+        for (std::size_t offset = 0; offset < payload.size(); offset += 2U) {
+            values.push_back(std::bit_cast<float>(f16_to_f32_bits(read_u16_le(payload, offset))));
+        }
+    } else {
+        // GGUF BF16 payloads are the most significant 16 bits of IEEE F32.
+        for (std::size_t offset = 0; offset < payload.size(); offset += 2U) {
+            const std::uint32_t bits = static_cast<std::uint32_t>(read_u16_le(payload, offset)) << 16U;
+            values.push_back(std::bit_cast<float>(bits));
+        }
     }
     return Tensor(info.dimensions, std::move(values));
 }
