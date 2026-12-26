@@ -27,6 +27,17 @@ Before calling the checkpoint supported, record:
 - Reference implementation/version used only as a development oracle.
 - Token IDs, positions, numerical tolerances, and per-stage comparison results.
 
+## Current CLI entry point
+
+After building Ember, the experimental native CLI can inspect or run the selected checkpoint:
+
+~~~sh
+./build/ember inspect qwen2.5-0.5b-instruct-q4_0.gguf
+./build/ember run qwen2.5-0.5b-instruct-q4_0.gguf "Explain what a tensor is." --max-new-tokens 64
+~~~
+
+The current CLI uses raw-prompt completion; it does not yet apply the model's chat template. A successful CLI build is not proof of real-checkpoint compatibility.
+
 ## Validation sequence
 
 1. Parse the GGUF with Ember's own parser.
