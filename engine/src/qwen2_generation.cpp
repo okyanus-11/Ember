@@ -17,10 +17,9 @@ std::vector<std::uint32_t> generate_greedy(
     }
 
     KvCache cache;
-    Tensor logits(Shape{1, weights.token_embeddings.shape().empty()
-        ? 0U : weights.token_embeddings.shape()[0]});
-    for (const std::uint32_t token_id : prompt) {
-        logits = forward_token_logits(token_id, config, weights, cache);
+    Tensor logits = forward_token_logits(prompt.front(), config, weights, cache);
+    for (std::size_t index = 1; index < prompt.size(); ++index) {
+        logits = forward_token_logits(prompt[index], config, weights, cache);
     }
 
     std::vector<std::uint32_t> generated;
