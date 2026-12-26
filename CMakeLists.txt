@@ -57,6 +57,7 @@ function(ember_enable_warnings target)
 endfunction()
 
 ember_enable_warnings(ember_engine)
+ember_enable_warnings(ember)
 
 if(BUILD_TESTING)
     add_executable(ember_engine_tests
