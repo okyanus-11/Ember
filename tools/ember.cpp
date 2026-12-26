@@ -20,7 +20,7 @@ namespace {
 [[nodiscard]] std::vector<std::byte> read_file(const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     if (!input) throw std::runtime_error("cannot open model file: " + path.string());
-    const std::streampos end = input.tellg();
+    const std::streamoff end = input.tellg();
     if (end <= 0) throw std::runtime_error("model file is empty or its size cannot be read");
     const auto size = static_cast<std::uintmax_t>(end);
     if (size > std::numeric_limits<std::size_t>::max()
