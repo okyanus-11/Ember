@@ -52,6 +52,7 @@ struct KvCache final {
     std::uint32_t token_id,
     const ModelConfig& config,
     const ModelWeights& weights,
-    KvCache& cache);
+    KvCache& cache,
+    bool compute_logits = true);
 
 }  // namespace ember::architectures::qwen2

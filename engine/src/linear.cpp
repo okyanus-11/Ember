@@ -1,5 +1,7 @@
 #include "ember/ops/linear.hpp"
 
+#include "dot.hpp"
+
 #include <stdexcept>
 
 namespace ember::ops {
@@ -25,17 +27,17 @@ Tensor linear_impl(const Tensor& input, const Tensor& weight, const Tensor* bias
     const auto bias_values = bias == nullptr ? std::span<const float>{} : bias->values();
     auto output_values = output.values();
 
+    const bool parallel = rows * output_features * input_features > 100'000;
     for (std::size_t row = 0; row < rows; ++row) {
-        for (std::size_t output_feature = 0; output_feature < output_features; ++output_feature) {
-            double accumulated = bias == nullptr ? 0.0 : static_cast<double>(bias_values[output_feature]);
-            const std::size_t input_offset = row * input_features;
-            const std::size_t weight_offset = output_feature * input_features;
-            for (std::size_t input_feature = 0; input_feature < input_features; ++input_feature) {
-                accumulated += static_cast<double>(input_values[input_offset + input_feature])
-                    * static_cast<double>(weight_values[weight_offset + input_feature]);
-            }
-            output_values[row * output_features + output_feature] = static_cast<float>(accumulated);
+        const float* source = input_values.data() + row * input_features;
+#pragma omp parallel for schedule(dynamic, 32) if (parallel)
+        for (std::ptrdiff_t index = 0; index < static_cast<std::ptrdiff_t>(output_features); ++index) {
+            const auto feature = static_cast<std::size_t>(index);
+            const float offset = bias == nullptr ? 0.0F : bias_values[feature];
+            output_values[row * output_features + feature] = offset
+                + dot(source, weight_values.data() + feature * input_features, input_features);
         }
+        (void)parallel;
     }
     return output;
 }

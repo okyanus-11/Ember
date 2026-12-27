@@ -1,43 +1,38 @@
-#include "ember/architectures/qwen2/checkpoint.hpp"
-#include "ember/architectures/qwen2/generation.hpp"
+#include "models.hpp"
+#include "server.hpp"
+
 #include "ember/chat/chatml.hpp"
+#include "ember/runtime/session.hpp"
 
 #include <charconv>
-#include <cstddef>
-#include <cstdint>
-#include <exception>
-#include <filesystem>
+#include <chrono>
+#include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <iostream>
-#include <limits>
+#include <optional>
 #include <span>
 #include <stdexcept>
-#include <string>
-#include <string_view>
-#include <vector>
 
 namespace {
 
-[[nodiscard]] std::vector<std::byte> read_file(const std::filesystem::path& path) {
-    std::ifstream input(path, std::ios::binary | std::ios::ate);
-    if (!input) throw std::runtime_error("cannot open model file: " + path.string());
-    const std::streamoff end = input.tellg();
-    if (end <= 0) throw std::runtime_error("model file is empty or its size cannot be read");
-    const auto size = static_cast<std::uintmax_t>(end);
-    if (size > std::numeric_limits<std::size_t>::max()
-        || size > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max())) {
-        throw std::runtime_error("model file is too large for this platform");
-    }
+namespace qwen2 = ember::architectures::qwen2;
 
+[[nodiscard]] qwen2::LoadedCheckpoint load(const std::string& name) {
+    const auto path = ember::models::resolve(name);
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    const std::streamoff size = input ? static_cast<std::streamoff>(input.tellg()) : 0;
+    if (size <= 0) throw std::runtime_error("cannot read model file: " + path.string());
     std::vector<std::byte> bytes(static_cast<std::size_t>(size));
-    input.seekg(0, std::ios::beg);
-    input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    input.seekg(0);
+    input.read(reinterpret_cast<char*>(bytes.data()), size);
     if (!input) throw std::runtime_error("failed while reading model file");
-    return bytes;
+    std::cerr << "Loading " << path.filename().string() << "...\n";
+    return qwen2::load_checkpoint(bytes);
 }
 
 template <typename T>
-[[nodiscard]] T parse_number(const std::string_view text, const std::string_view flag) {
+[[nodiscard]] T parse(const std::string_view text, const std::string_view flag) {
     T value{};
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (error != std::errc{} || end != text.data() + text.size()) {
@@ -46,127 +41,134 @@ template <typename T>
     return value;
 }
 
-struct Settings final {
-    std::size_t max_new_tokens = 128;
-    ember::sampling::SamplingOptions sampling{};
+struct Settings {
+    ember::runtime::Request request{};
+    std::optional<std::uint64_t> seed;
     std::string system = "You are a helpful assistant.";
+    std::size_t context = 4096;
+    std::uint16_t port = 11435;
 };
 
-[[nodiscard]] Settings parse_settings(const std::span<char*> arguments) {
+[[nodiscard]] Settings settings_for(const bool conversational, const std::span<char*> arguments) {
     Settings settings;
+    auto& sampling = settings.request.sampling;
+    if (conversational) {  // the model publisher's suggested chat settings
+        sampling.temperature = 0.7F;
+        sampling.top_k = 20;
+        sampling.top_p = 0.8F;
+        sampling.repetition_penalty = 1.05F;
+    }
     for (std::size_t index = 0; index < arguments.size(); index += 2) {
         const std::string_view flag(arguments[index]);
-        if (index + 1 >= arguments.size()) {
-            throw std::invalid_argument("missing value for " + std::string(flag));
-        }
+        if (index + 1 >= arguments.size()) throw std::invalid_argument("missing value for " + std::string(flag));
         const std::string_view value(arguments[index + 1]);
-        if (flag == "--max-new-tokens") settings.max_new_tokens = parse_number<std::size_t>(value, flag);
-        else if (flag == "--temperature") settings.sampling.temperature = parse_number<float>(value, flag);
-        else if (flag == "--top-k") settings.sampling.top_k = parse_number<std::size_t>(value, flag);
-        else if (flag == "--top-p") settings.sampling.top_p = parse_number<float>(value, flag);
-        else if (flag == "--seed") settings.sampling.seed = parse_number<std::uint64_t>(value, flag);
+        if (flag == "--max-new-tokens") settings.request.max_new_tokens = parse<std::size_t>(value, flag);
+        else if (flag == "--temperature") sampling.temperature = parse<float>(value, flag);
+        else if (flag == "--top-k") sampling.top_k = parse<std::size_t>(value, flag);
+        else if (flag == "--top-p") sampling.top_p = parse<float>(value, flag);
+        else if (flag == "--repeat-penalty") sampling.repetition_penalty = parse<float>(value, flag);
+        else if (flag == "--seed") settings.seed = parse<std::uint64_t>(value, flag);
         else if (flag == "--system") settings.system = value;
+        else if (flag == "--context") settings.context = parse<std::size_t>(value, flag);
+        else if (flag == "--port") settings.port = parse<std::uint16_t>(value, flag);
         else throw std::invalid_argument("unknown option: " + std::string(flag));
     }
+    if (settings.context < 2 || settings.context > 32768) throw std::invalid_argument("--context must be 2-32768");
+    sampling.seed = settings.seed.value_or(static_cast<std::uint64_t>(std::time(nullptr)));
     return settings;
 }
 
-void print_usage() {
-    std::cerr
-        << "Ember - independent local Qwen2 inference runtime\n\n"
-        << "Usage:\n"
-        << "  ember inspect MODEL.gguf\n"
-        << "  ember run MODEL.gguf \"PROMPT\" [options]    raw completion\n"
-        << "  ember chat MODEL.gguf [options]            interactive chat\n\n"
-        << "Options: --max-new-tokens N  --temperature T  --top-k K  --top-p P\n"
-        << "         --seed N  --system TEXT (chat only)\n";
-}
-
-void inspect(const std::filesystem::path& path) {
-    const auto bytes = read_file(path);
-    const auto checkpoint = ember::architectures::qwen2::load_checkpoint(bytes);
-    const auto& config = checkpoint.model.config;
-    std::cout << "Architecture: Qwen2\n"
-              << "Hidden size: " << config.decoder_layer.hidden_size << '\n'
-              << "Layers: " << config.layer_count << '\n'
-              << "Attention heads: " << config.decoder_layer.attention_heads << '\n'
-              << "KV heads: " << config.decoder_layer.key_value_heads << '\n'
-              << "Vocabulary: " << checkpoint.tokenizer.vocabulary_size() << '\n'
-              << "RoPE theta: " << config.decoder_layer.rope_theta << '\n'
-              << "RMSNorm epsilon: " << config.decoder_layer.rms_norm_epsilon << '\n';
-}
-
-/// Generate from prompt_ids, printing text as it arrives. Returns the reply.
-[[nodiscard]] std::string stream_reply(
-    const ember::architectures::qwen2::LoadedCheckpoint& checkpoint,
-    const std::vector<std::uint32_t>& prompt_ids,
-    const Settings& settings) {
-    std::vector<std::uint32_t> ids;
-    std::size_t printed = 0;
-    std::string reply;
-    (void)ember::architectures::qwen2::generate(
-        prompt_ids, checkpoint.model.config, checkpoint.model.weights,
-        settings.max_new_tokens, checkpoint.tokenizer.eos_token_id(), settings.sampling,
-        [&](const std::uint32_t id) {
-            ids.push_back(id);
-            reply = checkpoint.tokenizer.decode(ids, true);
-            const std::size_t ready = ember::chat::complete_utf8_prefix(reply);
-            if (ready > printed) {
-                std::cout << std::string_view(reply).substr(printed, ready - printed) << std::flush;
-                printed = ready;
-            }
-            return true;
-        });
-    std::cout << std::string_view(reply).substr(printed) << '\n';
+ember::runtime::Reply stream(ember::runtime::Session& session,
+    const std::vector<std::uint32_t>& prompt, const Settings& settings) {
+    const auto start = std::chrono::steady_clock::now();
+    const auto reply = session.generate(prompt, settings.request, [](const std::string_view text) {
+        std::cout << text << std::flush;
+        return true;
+    });
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    std::cout << std::endl;
+    std::fprintf(stderr, "[%zu tokens in %.1f s, %zu prompt tokens (%zu reused)%s]\n",
+        reply.completion_tokens, seconds, reply.prompt_tokens, reply.reused_tokens,
+        reply.truncated ? ", stopped at length limit" : "");
     return reply;
 }
 
-void run(const std::filesystem::path& path, const std::string_view prompt, const Settings& settings) {
-    const auto checkpoint = ember::architectures::qwen2::load_checkpoint(read_file(path));
-    const auto ids = checkpoint.tokenizer.encode(prompt, {checkpoint.tokenizer.adds_bos(), false});
-    (void)stream_reply(checkpoint, ids, settings);
-}
-
-void chat(const std::filesystem::path& path, const Settings& settings) {
-    const auto checkpoint = ember::architectures::qwen2::load_checkpoint(read_file(path));
+void chat(const std::string& model, Settings settings) {
+    const auto checkpoint = load(model);
+    const auto& tokenizer = checkpoint.tokenizer;
+    ember::runtime::Session session(checkpoint, settings.context);
     std::vector<ember::chat::Message> history{{"system", settings.system}};
-    std::cerr << "Type a message, or /exit to quit.\n";
+    std::cerr << "Type a message. /new starts over, /exit quits.\n";
     std::string line;
     while (std::cerr << "> " && std::getline(std::cin, line)) {
         if (line == "/exit") break;
+        if (line == "/new") { history.resize(1); continue; }
         if (line.empty()) continue;
-        history.push_back({"user", line});
-        const auto ids = checkpoint.tokenizer.encode(
-            ember::chat::format_chatml(history), {checkpoint.tokenizer.adds_bos(), false});
-        history.push_back(
-            {"assistant", ember::chat::sanitize_utf8(stream_reply(checkpoint, ids, settings))});
+        history.push_back({"user", ember::chat::sanitize_utf8(line)});
+        std::vector<std::uint32_t> prompt;
+        for (;;) {
+            prompt = tokenizer.encode(ember::chat::format_chatml(history), {tokenizer.adds_bos(), false});
+            // Keep a quarter of the window for the reply by forgetting old turns.
+            if (prompt.size() < settings.context - settings.context / 4 || history.size() <= 2) break;
+            history.erase(history.begin() + 1, history.begin() + 3);
+        }
+        if (prompt.size() >= settings.context) {
+            std::cerr << "That message is too long for the context window.\n";
+            history.pop_back();
+            continue;
+        }
+        history.push_back({"assistant", stream(session, prompt, settings).text});
     }
+}
+
+void usage() {
+    std::cerr << "Ember 1.0 - local Qwen2 inference\n\n"
+        "  ember pull qwen2.5-0.5b        download and verify a model\n"
+        "  ember list | ember rm NAME     manage downloaded models\n"
+        "  ember chat MODEL               chat in the terminal\n"
+        "  ember serve MODEL              web UI and OpenAI-compatible API\n"
+        "  ember run MODEL \"PROMPT\"       raw completion\n"
+        "  ember inspect MODEL            show model details\n\n"
+        "MODEL is a name or a .gguf path.\n"
+        "Options: --max-new-tokens N --temperature T --top-k K --top-p P\n"
+        "         --repeat-penalty R --seed N --context N --system TEXT --port N\n";
 }
 
 }  // namespace
 
 int main(const int argc, char** argv) {
     try {
-        if (argc < 3) {
-            print_usage();
-            return 2;
-        }
-        const std::string_view command(argv[1]);
         const std::span<char*> arguments(argv, static_cast<std::size_t>(argc));
-        if (command == "inspect" && argc == 3) {
-            inspect(argv[2]);
-            return 0;
+        const std::string command = argc > 1 ? argv[1] : "";
+        if (command == "list" && argc == 2) ember::models::list();
+        else if (command == "pull" && argc == 3) ember::models::pull(argv[2]);
+        else if (command == "rm" && argc == 3) ember::models::remove(argv[2]);
+        else if (command == "inspect" && argc == 3) {
+            const auto checkpoint = load(argv[2]);
+            const auto& config = checkpoint.model.config;
+            std::cout << "Architecture: Qwen2\nHidden size: " << config.decoder_layer.hidden_size
+                      << "\nLayers: " << config.layer_count
+                      << "\nAttention heads: " << config.decoder_layer.attention_heads
+                      << "\nKV heads: " << config.decoder_layer.key_value_heads
+                      << "\nVocabulary: " << checkpoint.tokenizer.vocabulary_size() << '\n';
+        } else if (command == "run" && argc >= 4) {
+            const Settings settings = settings_for(false, arguments.subspan(4));
+            const auto checkpoint = load(argv[2]);
+            ember::runtime::Session session(checkpoint, settings.context);
+            (void)stream(session, checkpoint.tokenizer.encode(
+                argv[3], {checkpoint.tokenizer.adds_bos(), false}), settings);
+        } else if (command == "chat" && argc >= 3) {
+            chat(argv[2], settings_for(true, arguments.subspan(3)));
+        } else if (command == "serve" && argc >= 3) {
+            const Settings settings = settings_for(true, arguments.subspan(3));
+            const auto checkpoint = load(argv[2]);
+            ember::server::serve(checkpoint, ember::models::resolve(argv[2]).stem().string(),
+                settings.port, settings.context, settings.request);
+        } else {
+            usage();
+            return command == "help" || command == "--help" ? 0 : 2;
         }
-        if (command == "run" && argc >= 4) {
-            run(argv[2], argv[3], parse_settings(arguments.subspan(4)));
-            return 0;
-        }
-        if (command == "chat") {
-            chat(argv[2], parse_settings(arguments.subspan(3)));
-            return 0;
-        }
-        print_usage();
-        return 2;
+        return 0;
     } catch (const std::exception& error) {
         std::cerr << "ember: " << error.what() << '\n';
         return 1;

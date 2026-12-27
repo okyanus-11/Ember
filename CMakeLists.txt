@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(Ember VERSION 0.1.0 LANGUAGES CXX)
+project(Ember VERSION 1.0.0 LANGUAGES CXX)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+option(EMBER_NATIVE "Optimize for this computer's CPU" ON)
+find_package(OpenMP COMPONENTS CXX)
+find_package(Threads REQUIRED)
 
 include(CTest)
 find_package(ICU REQUIRED COMPONENTS uc)
@@ -26,6 +33,7 @@ add_library(ember_engine STATIC
     engine/src/greedy.cpp
     engine/src/sampler.cpp
     engine/src/chat.cpp
+    engine/src/session.cpp
     engine/src/qwen2_generation.cpp
     engine/src/qwen2_checkpoint.cpp
     engine/src/rope.cpp
@@ -35,9 +43,17 @@ add_library(ember_engine STATIC
 )
 add_library(Ember::Engine ALIAS ember_engine)
 
+file(READ tools/web/index.html EMBER_WEB_UI)
+configure_file(tools/web_ui.hpp.in generated/web_ui.hpp @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tools/web/index.html)
+
 add_executable(ember
     tools/ember.cpp
+    tools/models.cpp
+    tools/server.cpp
 )
+target_include_directories(ember PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+install(TARGETS ember)
 target_link_libraries(ember PRIVATE Ember::Engine)
 target_compile_features(ember PRIVATE cxx_std_20)
 set_target_properties(ember PROPERTIES CXX_EXTENSIONS OFF)
@@ -57,6 +73,14 @@ function(ember_enable_warnings target)
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 endfunction()
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(ember_engine PUBLIC OpenMP::OpenMP_CXX)
+endif()
+if(EMBER_NATIVE AND NOT MSVC)
+    target_compile_options(ember_engine PRIVATE -march=native)
+endif()
+target_link_libraries(ember PRIVATE Threads::Threads)
 
 ember_enable_warnings(ember_engine)
 ember_enable_warnings(ember)
@@ -105,4 +129,10 @@ if(BUILD_TESTING)
     set_target_properties(ember_runtime_tests PROPERTIES CXX_EXTENSIONS OFF)
     ember_enable_warnings(ember_runtime_tests)
     add_test(NAME ember_runtime_tests COMMAND ember_runtime_tests)
+
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        add_test(NAME ember_end_to_end
+            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e/smoke.py $<TARGET_FILE:ember>)
+    endif()
 endif()

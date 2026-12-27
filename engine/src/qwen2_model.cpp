@@ -61,7 +61,8 @@ Tensor forward_token_logits(
     const std::uint32_t token_id,
     const ModelConfig& config,
     const ModelWeights& weights,
-    KvCache& cache) {
+    KvCache& cache,
+    const bool compute_logits) {
     if (config.layer_count == 0 || weights.decoder_layers.size() != config.layer_count) {
         throw std::invalid_argument("Qwen2 model layer count does not match its weights");
     }
@@ -115,9 +116,10 @@ Tensor forward_token_logits(
         next_layers.push_back(std::move(next_cache));
     }
 
-    Tensor logits = project_logits(
-        hidden_state, weights.final_norm_weight, output_head,
-        config.decoder_layer.rms_norm_epsilon);
+    Tensor logits = compute_logits
+        ? project_logits(hidden_state, weights.final_norm_weight, output_head,
+              config.decoder_layer.rms_norm_epsilon)
+        : Tensor(Shape{0});
     cache.layers = std::move(next_layers);
     ++cache.next_position;
     return logits;

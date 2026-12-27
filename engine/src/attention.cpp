@@ -1,5 +1,7 @@
 #include "ember/ops/attention.hpp"
 
+#include "dot.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -64,56 +66,44 @@ Tensor causal_attention(
     require_finite_values(values, "values");
 
     const std::size_t queries_per_key_value_head = query_heads / key_value_heads;
-    const double scale = 1.0 / std::sqrt(static_cast<double>(head_dimension));
-    std::vector<double> scores(key_length);
+    const float scale = 1.0F / std::sqrt(static_cast<float>(head_dimension));
     const auto query_data = queries.values();
     const auto key_data = keys.values();
     const auto value_data = values.values();
     auto output_data = output.values();
 
     for (std::size_t query_index = 0; query_index < query_length; ++query_index) {
-        const std::size_t query_position = query_position_offset + query_index;
-        const std::size_t allowed_key_count = query_position + 1;
-        for (std::size_t query_head = 0; query_head < query_heads; ++query_head) {
+        const std::size_t allowed = query_position_offset + query_index + 1;
+        bool finite = true;
+#pragma omp parallel for reduction(&& : finite) if (allowed > 64)
+        for (std::ptrdiff_t head = 0; head < static_cast<std::ptrdiff_t>(query_heads); ++head) {
+            const auto query_head = static_cast<std::size_t>(head);
             const std::size_t key_value_head = query_head / queries_per_key_value_head;
-            const std::size_t query_offset =
-                (query_index * query_heads + query_head) * head_dimension;
-            double maximum_score = -std::numeric_limits<double>::infinity();
-
-            for (std::size_t key_index = 0; key_index < allowed_key_count; ++key_index) {
-                const std::size_t key_offset =
-                    (key_index * key_value_heads + key_value_head) * head_dimension;
-                double dot_product = 0.0;
+            const std::size_t query_offset = (query_index * query_heads + query_head) * head_dimension;
+            const std::size_t stride = key_value_heads * head_dimension;
+            const std::size_t first = key_value_head * head_dimension;
+            std::vector<float> scores(allowed);
+            float maximum = -std::numeric_limits<float>::infinity();
+            for (std::size_t key = 0; key < allowed; ++key) {
+                scores[key] = scale * dot(query_data.data() + query_offset,
+                    key_data.data() + first + key * stride, head_dimension);
+                finite = finite && std::isfinite(scores[key]);
+                maximum = std::max(maximum, scores[key]);
+            }
+            float denominator = 0.0F;
+            for (float& score : scores) {
+                score = std::exp(score - maximum);
+                denominator += score;
+            }
+            for (std::size_t key = 0; key < allowed; ++key) {
+                const float weight = scores[key] / denominator;
+                const float* value = value_data.data() + first + key * stride;
                 for (std::size_t dimension = 0; dimension < head_dimension; ++dimension) {
-                    dot_product += static_cast<double>(query_data[query_offset + dimension])
-                        * static_cast<double>(key_data[key_offset + dimension]);
+                    output_data[query_offset + dimension] += weight * value[dimension];
                 }
-                const double score = dot_product * scale;
-                if (!std::isfinite(score)) {
-                    throw std::domain_error("attention score is not finite");
-                }
-                scores[key_index] = score;
-                maximum_score = std::max(maximum_score, score);
-            }
-
-            double denominator = 0.0;
-            for (std::size_t key_index = 0; key_index < allowed_key_count; ++key_index) {
-                const double weight = std::exp(scores[key_index] - maximum_score);
-                scores[key_index] = weight;
-                denominator += weight;
-            }
-
-            for (std::size_t dimension = 0; dimension < head_dimension; ++dimension) {
-                double accumulated = 0.0;
-                for (std::size_t key_index = 0; key_index < allowed_key_count; ++key_index) {
-                    const std::size_t value_offset =
-                        (key_index * key_value_heads + key_value_head) * head_dimension;
-                    const double weight = scores[key_index] / denominator;
-                    accumulated += weight * static_cast<double>(value_data[value_offset + dimension]);
-                }
-                output_data[query_offset + dimension] = static_cast<float>(accumulated);
             }
         }
+        if (!finite) throw std::domain_error("attention score is not finite");
     }
     return output;
 }

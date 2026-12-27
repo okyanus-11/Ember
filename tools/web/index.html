@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ember</title>
+<style>
+:root{color-scheme:light dark;--line:#8884;--hot:#d9541e}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:760px;height:100vh;display:flex;flex-direction:column;padding:12px;font:15px/1.5 system-ui,sans-serif}
+header{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+h1{margin:0;font-size:20px;color:var(--hot);flex:1}
+input,textarea,button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:transparent;color:inherit}
+input[type=number]{width:84px}
+#log{flex:1;overflow-y:auto;padding:12px 0}
+.msg{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 12px;margin:8px 0;border-radius:12px}
+.user{background:#d9541e22;margin-left:15%}
+.assistant{border:1px solid var(--line);margin-right:10%}
+form{display:flex;gap:8px}
+textarea{flex:1;resize:none}
+</style>
+</head>
+<body>
+<header>
+<h1>Ember</h1>
+<label>Temperature <input id="temperature" type="number" min="0" max="2" step="0.1" value="0.7"></label>
+<label>Max tokens <input id="max" type="number" min="1" max="4096" value="512"></label>
+<button id="new" type="button">New chat</button>
+</header>
+<input id="system" aria-label="System prompt" value="You are a helpful assistant.">
+<main id="log" aria-live="polite"></main>
+<form id="form">
+<textarea id="text" rows="2" placeholder="Message Ember (Enter sends, Shift+Enter adds a line)"></textarea>
+<button id="send">Send</button>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+let history = [], controller = null;
+
+function add(role, text) {
+  const node = document.createElement("div");
+  node.className = "msg " + role;
+  node.textContent = text;
+  $("log").append(node);
+  node.scrollIntoView({block: "end"});
+  return node;
+}
+
+async function send() {
+  const text = $("text").value.trim();
+  if (!text || controller) return;
+  $("text").value = "";
+  add("user", text);
+  history.push({role: "user", content: text});
+  const node = add("assistant", "…");
+  const chat = history;
+  let reply = "";
+  controller = new AbortController();
+  $("send").textContent = "Stop";
+  try {
+    const response = await fetch("/v1/chat/completions", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      signal: controller.signal,
+      body: JSON.stringify({
+        messages: [{role: "system", content: $("system").value}, ...chat],
+        temperature: Number($("temperature").value),
+        max_tokens: Number($("max").value),
+        stream: true
+      })
+    });
+    if (!response.ok) throw new Error((await response.json()).error.message);
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, {stream: true});
+      const events = buffer.split("\n\n");
+      buffer = events.pop();
+      for (const event of events) {
+        const data = event.replace(/^data: /, "");
+        if (data === "[DONE]") continue;
+        const json = JSON.parse(data);
+        if (json.error) throw new Error(json.error.message);
+        reply += json.choices[0].delta.content || "";
+        node.textContent = reply || "…";
+        node.scrollIntoView({block: "end"});
+      }
+    }
+    chat.push({role: "assistant", content: reply});
+  } catch (error) {
+    if (error.name === "AbortError") chat.push({role: "assistant", content: reply});
+    else {
+      chat.pop();
+      node.textContent = "Error: " + error.message;
+    }
+  } finally {
+    controller = null;
+    $("send").textContent = "Send";
+  }
+}
+
+$("form").onsubmit = event => {
+  event.preventDefault();
+  if (controller) controller.abort(); else send();
+};
+$("text").onkeydown = event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    send();
+  }
+};
+$("new").onclick = () => {
+  if (controller) controller.abort();
+  history = [];
+  $("log").replaceChildren();
+};
+</script>
+</body>
+</html>
