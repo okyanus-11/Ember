@@ -20,12 +20,11 @@ import subprocess
 import sys
 import tempfile
 
-import numpy as np
-
 SKIP = 77
 
 
 def load_binary(path, rows, columns):
+    import numpy as np
     values = np.fromfile(path, dtype=np.float32)
     if values.size != rows * columns:
         raise ValueError(f"{path}: expected {rows * columns} values, "
@@ -50,6 +49,14 @@ def main():
         return SKIP
     if not os.path.isfile(args.model):
         print(f"FAIL: model not found: {args.model}", file=sys.stderr)
+        return 1
+
+    try:
+        import numpy as np
+    except ImportError:
+        print("FAIL: NumPy is required for reference validation. "
+              "Install it with 'python -m pip install numpy'.",
+              file=sys.stderr)
         return 1
 
     token_ids = [int(value) for value in args.ids.split(",") if value]
