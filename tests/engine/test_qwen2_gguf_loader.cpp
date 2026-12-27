@@ -41,14 +41,25 @@ struct TensorFixture {
     std::size_t elements;
 };
 
-std::vector<std::byte> make_tiny_qwen2() {
+std::vector<std::byte> make_tiny_qwen2(const bool wide_head = false) {
+    // With wide_head, qwen2.attention.head_dim=4 while hidden/heads=2, so
+    // the query projection has 2*4=8 outputs and each KV head has 4
+    // features (GGUF dimensions below are fastest-first [in, out]).
     const std::vector<TensorFixture> tensors{
         {"token_embd.weight", {4, 5}, 20},
         {"blk.0.attn_norm.weight", {4}, 4},
-        {"blk.0.attn_q.weight", {4, 4}, 16},
-        {"blk.0.attn_k.weight", {4, 2}, 8},
-        {"blk.0.attn_v.weight", {4, 2}, 8},
-        {"blk.0.attn_output.weight", {4, 4}, 16},
+        {"blk.0.attn_q.weight", wide_head ? std::vector<std::uint64_t>{4, 8}
+                                          : std::vector<std::uint64_t>{4, 4},
+         wide_head ? 32U : 16U},
+        {"blk.0.attn_k.weight", wide_head ? std::vector<std::uint64_t>{4, 4}
+                                          : std::vector<std::uint64_t>{4, 2},
+         wide_head ? 16U : 8U},
+        {"blk.0.attn_v.weight", wide_head ? std::vector<std::uint64_t>{4, 4}
+                                          : std::vector<std::uint64_t>{4, 2},
+         wide_head ? 16U : 8U},
+        {"blk.0.attn_output.weight", wide_head ? std::vector<std::uint64_t>{8, 4}
+                                               : std::vector<std::uint64_t>{4, 4},
+         wide_head ? 32U : 16U},
         {"blk.0.ffn_norm.weight", {4}, 4},
         {"blk.0.ffn_gate.weight", {4, 6}, 24},
         {"blk.0.ffn_up.weight", {4, 6}, 24},
@@ -77,6 +88,9 @@ std::vector<std::byte> make_tiny_qwen2() {
     writer.string("qwen2.feed_forward_length"); writer.u32(4); writer.u32(6);
     writer.string("qwen2.attention.head_count"); writer.u32(4); writer.u32(2);
     writer.string("qwen2.attention.head_count_kv"); writer.u32(4); writer.u32(1);
+    if (wide_head) {
+        writer.string("qwen2.attention.head_dim"); writer.u32(4); writer.u32(4);
+    }
     writer.string("qwen2.attention.layer_norm_rms_epsilon"); writer.u32(6); writer.f32(1.0e-6F);
     // Replace the metadata count above with a ninth entry for the RoPE base.
     // The writer is still a byte buffer, so patch the count in place below.
@@ -86,7 +100,7 @@ std::vector<std::byte> make_tiny_qwen2() {
     writer.string("tokenizer.ggml.tokens");
     writer.u32(9); writer.u32(8); writer.u64(5);
     writer.string("a"); writer.string("b"); writer.string("c"); writer.string("d"); writer.string("e");
-    const std::uint64_t metadata_count = 12;
+    const std::uint64_t metadata_count = wide_head ? 13U : 12U;
     for (unsigned int i = 0; i < 8; ++i) {
         writer.bytes[16U + i] = static_cast<std::byte>(metadata_count >> (i * 8U));
     }
@@ -148,6 +162,29 @@ void test_loads_tiny_qwen2_checkpoint_and_runs_forward() {
     }
 }
 
+void test_loads_qwen2_with_explicit_head_dimension() {
+    const auto bytes = make_tiny_qwen2(true);
+    const auto loaded = ember::architectures::qwen2::load_gguf_model(bytes);
+    const auto& layer = loaded.weights.decoder_layers.at(0);
+    if (loaded.config.decoder_layer.head_dimension != 4
+        || loaded.config.decoder_layer.hidden_size != 4
+        || layer.query_projection.weight.shape() != ember::Shape{8, 4}
+        || layer.key_projection.weight.shape() != ember::Shape{4, 4}
+        || layer.value_projection.weight.shape() != ember::Shape{4, 4}
+        || layer.output_projection.weight.shape() != ember::Shape{4, 8}) {
+        throw std::runtime_error("explicit head_dim metadata was not honored by the loader");
+    }
+    const std::vector<std::uint32_t> token_ids{0, 3};
+    const auto logits = ember::architectures::qwen2::forward_logits(
+        token_ids, loaded.config, loaded.weights);
+    if (logits.shape() != ember::Shape{2, 5}) {
+        throw std::runtime_error("wide-head checkpoint produced logits with the wrong shape");
+    }
+    for (const float value : logits.values()) {
+        if (!std::isfinite(value)) throw std::runtime_error("wide-head logits are not finite");
+    }
+}
+
 void test_rejects_non_qwen2_gguf() {
     auto bytes = make_tiny_qwen2();
     // The architecture string occurs in the metadata payload. Replace its first byte.
@@ -169,8 +206,9 @@ void test_rejects_non_qwen2_gguf() {
 int main() {
     try {
         test_loads_tiny_qwen2_checkpoint_and_runs_forward();
+        test_loads_qwen2_with_explicit_head_dimension();
         test_rejects_non_qwen2_gguf();
-        std::cout << "2/2 Qwen2 GGUF loader tests passed\n";
+        std::cout << "3/3 Qwen2 GGUF loader tests passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "[FAIL] Qwen2 GGUF loader: " << error.what() << '\n';

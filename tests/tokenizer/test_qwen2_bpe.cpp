@@ -108,11 +108,18 @@ void pretokenizes_and_preserves_whitespace() {
     CHECK(tokenizer.decode(ids) == " hi\n");
 }
 
-void normalizes_unicode_to_nfc_before_byte_bpe() {
+void does_not_normalize_unicode_before_byte_bpe() {
+    // Reference byte-level BPE tokenizers (HF GPT-2/Qwen2, llama.cpp) encode
+    // the input bytes as given: composed and decomposed forms differ.
     const auto tokenizer = ember::tokenizer::Qwen2BpeTokenizer::from_gguf(make_qwen2_fixture());
-    const auto ids = tokenizer.encode("e\xCC\x81");
-    CHECK(ids == std::vector<std::uint32_t>{13});
-    CHECK(tokenizer.decode(ids) == "\xC3\xA9");
+    const auto composed = tokenizer.encode("\xC3\xA9");
+    CHECK(composed == std::vector<std::uint32_t>{13});
+    CHECK(tokenizer.decode(composed) == "\xC3\xA9");
+    // Decomposed "e" + combining acute (bytes 65 CC 81): no NFC folding.
+    // "e" is token 1; the combining-mark bytes have no glyph token in this
+    // fixture and fall back to the unknown token (18), once per byte.
+    const auto decomposed = tokenizer.encode("e\xCC\x81");
+    CHECK(decomposed == (std::vector<std::uint32_t>{1, 18, 18}));
 }
 
 void recognizes_special_tokens_inside_normal_text() {
@@ -220,7 +227,7 @@ int main() {
         {"loads supported tokenizer metadata", loads_supported_tokenizer_metadata},
         {"encodes ranked BPE merges", encodes_ranked_bpe_merges},
         {"pre-tokenizes and preserves whitespace", pretokenizes_and_preserves_whitespace},
-        {"normalizes Unicode to NFC", normalizes_unicode_to_nfc_before_byte_bpe},
+        {"does not normalize Unicode to NFC", does_not_normalize_unicode_before_byte_bpe},
         {"recognizes special tokens", recognizes_special_tokens_inside_normal_text},
         {"adds optional BOS and EOS", optionally_adds_bos_and_eos_ids},
         {"adds BOS only when requested", bos_is_added_only_when_gguf_requests_it},

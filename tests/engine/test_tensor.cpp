@@ -721,6 +721,83 @@ void qwen2_decoder_layer_matches_single_token_reference() {
     check_near(output.at(1), static_cast<float>(expected_one));
 }
 
+void qwen2_decoder_layer_matches_independent_golden_output() {
+    // Golden values computed with an independent float64 NumPy reference
+    // (tests/reference/qwen2_numpy_reference.py) from the decimal weights
+    // below: 2 query heads share 1 KV head, every projection has a bias,
+    // RoPE theta=10000 over 3 positions, distinct gate/up/down weights.
+    // The identity-weight tests cannot catch GQA grouping, RoPE pairing,
+    // bias, or gate/up wiring errors; these values can.
+    using namespace ember::architectures::qwen2;
+    const auto vec4 = [](std::vector<float> values) {
+        const std::size_t size = values.size();
+        return ember::Tensor(ember::Shape{size}, std::move(values));
+    };
+    const ProjectionWeights query_p{
+        ember::Tensor(ember::Shape{4, 4}, {-0.227F, -0.496F, 0.03F, 0.67F, -0.246F, -0.31F,
+            0.245F, 0.178F, 0.053F, -0.465F, -0.015F, 0.348F, -0.672F, -0.229F, -0.951F, -0.645F}),
+        vec4({-0.921F, -0.118F, -0.634F, 0.136F})};
+    const ProjectionWeights key_p{
+        ember::Tensor(ember::Shape{2, 4},
+            {0.078F, -0.093F, -1.258F, -0.269F, -0.024F, 0.057F, -0.765F, -0.239F}),
+        vec4({-0.489F, -0.404F})};
+    const ProjectionWeights value_p{
+        ember::Tensor(ember::Shape{2, 4},
+            {0.53F, -0.404F, -0.016F, 0.442F, -0.292F, -0.056F, 0.055F, 0.032F}),
+        vec4({-0.613F, 0.038F})};
+    const ProjectionWeights output_p{
+        ember::Tensor(ember::Shape{4, 4}, {0.679F, -0.774F, 0.43F, 0.06F, -0.321F, 1.0F,
+            0.381F, -0.6F, 0.037F, 0.288F, -0.094F, 0.341F, -0.033F, 0.334F, 0.719F, -0.338F}),
+        vec4({0.102F, -0.232F, 0.064F, -0.594F})};
+    const MlpWeights mlp_weights{
+        ember::Tensor(ember::Shape{3, 4}, {-0.662F, -0.397F, 0.323F, -0.996F, -0.232F,
+            -0.049F, 0.629F, 0.345F, -0.164F, -0.184F, -0.125F, 0.762F}),
+        ember::Tensor(ember::Shape{3, 4}, {-0.06F, -0.099F, -0.557F, -0.006F, -0.222F,
+            0.583F, 0.327F, -0.012F, 0.334F, -0.17F, 0.526F, -0.003F}),
+        ember::Tensor(ember::Shape{4, 3}, {-0.844F, -1.018F, -0.152F, -0.45F, 0.082F,
+            1.122F, -0.416F, -0.312F, 0.103F, 0.247F, -0.088F, -0.103F}),
+        vec4({-0.214F, -0.152F, 0.176F}),
+        vec4({0.292F, -0.645F, 0.173F}),
+        vec4({0.351F, 0.26F, -0.517F, -0.04F})};
+    const DecoderLayerWeights weights{
+        vec4({1.0F, 1.06F, 0.945F, 0.822F}),
+        query_p, key_p, value_p, output_p,
+        vec4({0.884F, 0.961F, 1.18F, 1.229F}),
+        mlp_weights};
+    const DecoderLayerConfig config{4, 2, 1, 10000.0, 1.0e-6F};
+
+    const ember::Tensor input(ember::Shape{3, 4},
+        {0.035F, -1.054F, 0.26F, -0.858F, 0.972F, 0.193F,
+         0.089F, -0.591F, -0.119F, -1.998F, -1.131F, 0.363F});
+    const std::array<float, 12> expected{
+        -0.53203066F, -1.33943347F, -0.35283488F, -1.65635503F,
+         0.76920415F, -0.08621179F, -0.63908552F, -1.37719888F,
+        -0.56444598F, -2.17770452F, -1.90464458F, -0.34860006F};
+
+    const ember::Tensor output = decoder_layer(input, config, weights);
+    CHECK(output.shape() == ember::Shape({3, 4}));
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        check_near(output.at(index), expected[index], 2.0e-5F);
+    }
+
+    // The incremental KV-cached step must reproduce the same golden rows,
+    // one position at a time (exercises RoPE position offsets and cache
+    // append against the same reference values, not just self-consistency).
+    LayerKvCache cache;
+    for (std::size_t position = 0; position < 3; ++position) {
+        const ember::Tensor token(ember::Shape{1, 4},
+            std::vector<float>(input.values().begin() + static_cast<std::ptrdiff_t>(position * 4),
+                input.values().begin() + static_cast<std::ptrdiff_t>((position + 1) * 4)));
+        auto [step_output, next_cache] =
+            decoder_layer_step(token, config, weights, cache, position);
+        cache = std::move(next_cache);
+        CHECK(step_output.shape() == ember::Shape({1, 4}));
+        for (std::size_t column = 0; column < 4; ++column) {
+            check_near(step_output.at(column), expected[position * 4 + column], 2.0e-5F);
+        }
+    }
+}
+
 void qwen2_decoder_layer_does_not_leak_future_tokens() {
     const ember::architectures::qwen2::DecoderLayerConfig config{
         2, 1, 1, 10000.0, 1.0e-6F};
@@ -1579,7 +1656,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 86> tests{{
+    const std::array<TestCase, 87> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -1639,6 +1716,7 @@ int main() {
         {"Qwen2 LM head supports empty sequences and tied embeddings", qwen2_lm_head_supports_empty_sequences_and_tied_embeddings},
         {"Qwen2 LM head rejects incompatible shapes", qwen2_lm_head_rejects_incompatible_hidden_norm_and_projection_shapes},
         {"Qwen2 decoder layer matches single-token reference", qwen2_decoder_layer_matches_single_token_reference},
+        {"Qwen2 decoder layer matches independent golden output", qwen2_decoder_layer_matches_independent_golden_output},
         {"Qwen2 decoder layer does not leak future tokens", qwen2_decoder_layer_does_not_leak_future_tokens},
         {"Qwen2 decoder layer preserves empty sequences", qwen2_decoder_layer_preserves_empty_sequences},
         {"Qwen2 decoder layer rejects incompatible configs and weights", qwen2_decoder_layer_rejects_incompatible_configs_and_weights},

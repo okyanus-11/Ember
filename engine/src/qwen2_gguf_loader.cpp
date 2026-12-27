@@ -12,10 +12,11 @@ namespace ember::architectures::qwen2 {
 namespace {
 
 template <typename T>
-[[nodiscard]] T metadata_number(const formats::GgufFile& file, const std::string& key) {
+[[nodiscard]] std::optional<T> metadata_number_optional(
+    const formats::GgufFile& file, const std::string& key) {
     const auto found = file.metadata.find(key);
     if (found == file.metadata.end()) {
-        throw formats::GgufError("missing required Qwen2 GGUF metadata: " + key);
+        return std::nullopt;
     }
 
     long double number = 0;
@@ -43,6 +44,15 @@ template <typename T>
         }
     }
     return result;
+}
+
+template <typename T>
+[[nodiscard]] T metadata_number(const formats::GgufFile& file, const std::string& key) {
+    const auto result = metadata_number_optional<T>(file, key);
+    if (!result) {
+        throw formats::GgufError("missing required Qwen2 GGUF metadata: " + key);
+    }
+    return *result;
 }
 
 [[nodiscard]] const formats::GgufTensorInfo& require_tensor(
@@ -161,19 +171,30 @@ LoadedGgufModel load_gguf_model(
         metadata_number<float>(file, "qwen2.attention.layer_norm_rms_epsilon");
     const double rope_theta =
         metadata_number<double>(file, "qwen2.rope.freq_base");
+    // Optional in GGUF: when absent, the head dimension is the derived
+    // hidden_size / attention_heads quotient. When present it may differ
+    // from that quotient, and the projection shapes follow it.
+    const std::optional<std::size_t> configured_head_dimension =
+        metadata_number_optional<std::size_t>(file, "qwen2.attention.head_dim");
 
     if (hidden_size == 0 || layer_count == 0 || intermediate_size == 0
         || attention_heads == 0 || key_value_heads == 0
-        || hidden_size % attention_heads != 0
+        || (!configured_head_dimension.has_value()
+            && hidden_size % attention_heads != 0)
         || attention_heads % key_value_heads != 0
         || !std::isfinite(norm_epsilon) || norm_epsilon <= 0.0F
         || !std::isfinite(rope_theta) || rope_theta <= 0.0) {
         throw formats::GgufError("Qwen2 architecture metadata is internally inconsistent");
     }
-    const std::size_t head_dimension = hidden_size / attention_heads;
+    const std::size_t head_dimension = configured_head_dimension.value_or(
+        hidden_size / attention_heads);
     if (head_dimension == 0 || head_dimension % 2 != 0) {
         throw formats::GgufError("Qwen2 head dimension must be positive and even");
     }
+    if (attention_heads > std::numeric_limits<std::size_t>::max() / head_dimension) {
+        throw formats::GgufError("Qwen2 query projection size overflows size_t");
+    }
+    const std::size_t query_size = attention_heads * head_dimension;
     if (key_value_heads > std::numeric_limits<std::size_t>::max() / head_dimension) {
         throw formats::GgufError("Qwen2 key/value projection size overflows size_t");
     }
@@ -199,15 +220,15 @@ LoadedGgufModel load_gguf_model(
     for (std::size_t index = 0; index < layer_count; ++index) {
         const std::string prefix = "blk." + std::to_string(index) + ".";
         validate_vector_descriptor(file, prefix + "attn_norm.weight", hidden_size);
-        validate_matrix_descriptor(file, prefix + "attn_q.weight", hidden_size, hidden_size);
+        validate_matrix_descriptor(file, prefix + "attn_q.weight", query_size, hidden_size);
         validate_matrix_descriptor(file, prefix + "attn_k.weight", kv_size, hidden_size);
         validate_matrix_descriptor(file, prefix + "attn_v.weight", kv_size, hidden_size);
-        validate_matrix_descriptor(file, prefix + "attn_output.weight", hidden_size, hidden_size);
+        validate_matrix_descriptor(file, prefix + "attn_output.weight", hidden_size, query_size);
         validate_vector_descriptor(file, prefix + "ffn_norm.weight", hidden_size);
         validate_matrix_descriptor(file, prefix + "ffn_gate.weight", intermediate_size, hidden_size);
         validate_matrix_descriptor(file, prefix + "ffn_up.weight", intermediate_size, hidden_size);
         validate_matrix_descriptor(file, prefix + "ffn_down.weight", hidden_size, intermediate_size);
-        validate_optional_vector_descriptor(file, prefix + "attn_q.bias", hidden_size);
+        validate_optional_vector_descriptor(file, prefix + "attn_q.bias", query_size);
         validate_optional_vector_descriptor(file, prefix + "attn_k.bias", kv_size);
         validate_optional_vector_descriptor(file, prefix + "attn_v.bias", kv_size);
         validate_optional_vector_descriptor(file, prefix + "attn_output.bias", hidden_size);
@@ -217,7 +238,8 @@ LoadedGgufModel load_gguf_model(
     }
 
     const ModelConfig config{
-        DecoderLayerConfig{hidden_size, attention_heads, key_value_heads, rope_theta, norm_epsilon},
+        DecoderLayerConfig{hidden_size, attention_heads, key_value_heads, rope_theta,
+            norm_epsilon, head_dimension},
         layer_count};
     Tensor token_embeddings = load_matrix(
         file, bytes, "token_embd.weight", vocabulary_size, hidden_size);
@@ -228,10 +250,10 @@ LoadedGgufModel load_gguf_model(
         const std::string prefix = "blk." + std::to_string(index) + ".";
         DecoderLayerWeights layer{
             load_vector(file, bytes, prefix + "attn_norm.weight", hidden_size),
-            load_projection(file, bytes, prefix + "attn_q", hidden_size, hidden_size),
+            load_projection(file, bytes, prefix + "attn_q", query_size, hidden_size),
             load_projection(file, bytes, prefix + "attn_k", kv_size, hidden_size),
             load_projection(file, bytes, prefix + "attn_v", kv_size, hidden_size),
-            load_projection(file, bytes, prefix + "attn_output", hidden_size, hidden_size),
+            load_projection(file, bytes, prefix + "attn_output", hidden_size, query_size),
             load_vector(file, bytes, prefix + "ffn_norm.weight", hidden_size),
             MlpWeights{
                 load_matrix(file, bytes, prefix + "ffn_gate.weight", intermediate_size, hidden_size),

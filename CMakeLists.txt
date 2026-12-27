@@ -10,7 +10,6 @@ find_package(OpenMP COMPONENTS CXX)
 find_package(Threads REQUIRED)
 
 include(CTest)
-find_package(ICU REQUIRED COMPONENTS uc)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PCRE2 REQUIRED IMPORTED_TARGET libpcre2-8)
 
@@ -64,7 +63,7 @@ target_include_directories(ember_engine
 )
 target_compile_features(ember_engine PUBLIC cxx_std_20)
 set_target_properties(ember_engine PROPERTIES CXX_EXTENSIONS OFF)
-target_link_libraries(ember_engine PRIVATE ICU::uc PkgConfig::PCRE2)
+target_link_libraries(ember_engine PRIVATE PkgConfig::PCRE2)
 
 function(ember_enable_warnings target)
     if(MSVC)
@@ -130,9 +129,22 @@ if(BUILD_TESTING)
     ember_enable_warnings(ember_runtime_tests)
     add_test(NAME ember_runtime_tests COMMAND ember_runtime_tests)
 
+    # Reference-validation dumper (development tool, not installed) and its
+    # opt-in CTest entry: runs only when EMBER_REFERENCE_MODEL points at a
+    # real checkpoint, otherwise CTest reports a skip.
+    add_executable(ember_logit_dump tools/logit_dump.cpp)
+    target_link_libraries(ember_logit_dump PRIVATE Ember::Engine)
+    target_compile_features(ember_logit_dump PRIVATE cxx_std_20)
+    set_target_properties(ember_logit_dump PROPERTIES CXX_EXTENSIONS OFF)
+    ember_enable_warnings(ember_logit_dump)
+
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_FOUND)
         add_test(NAME ember_end_to_end
             COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e/smoke.py $<TARGET_FILE:ember>)
+        add_test(NAME ember_reference_validation
+            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/compare_logits.py
+                    --dump-bin $<TARGET_FILE:ember_logit_dump>)
+        set_tests_properties(ember_reference_validation PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 endif()

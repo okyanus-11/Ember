@@ -15,6 +15,12 @@ struct DecoderLayerConfig final {
     std::size_t key_value_heads{};
     double rope_theta{1000000.0};
     float rms_norm_epsilon{1.0e-6F};
+    /// Per-head dimension. Zero derives hidden_size / attention_heads, which
+    /// is what GGUF files without qwen2.attention.head_dim metadata use.
+    /// Checkpoints may carry an explicit head dimension that differs from
+    /// that quotient; the Q/K/V and output projections then have feature
+    /// sizes based on attention_heads * head_dimension, not hidden_size.
+    std::size_t head_dimension{};
 };
 
 /// A linear projection using [output_features, input_features] weights.

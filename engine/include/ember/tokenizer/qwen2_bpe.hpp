@@ -27,8 +27,10 @@ struct EncodeOptions final {
 };
 
 /// Ember-owned byte-level BPE tokenizer for GGUF gpt2 vocabularies using the
-/// Qwen2 Unicode-aware pre-tokenizer. ICU and PCRE2 provide Unicode primitives;
-/// vocabulary lookup, byte mapping, BPE merging, and encode/decode are Ember code.
+/// Qwen2 Unicode-aware pre-tokenizer. PCRE2 provides the Unicode regex
+/// primitive; vocabulary lookup, byte mapping, BPE merging, and
+/// encode/decode are Ember code. Like the reference tokenizers, input bytes
+/// are encoded as given, with no Unicode normalization.
 class Qwen2BpeTokenizer final {
 public:
     [[nodiscard]] static Qwen2BpeTokenizer from_gguf(const formats::GgufFile& file);
@@ -63,7 +65,6 @@ private:
 
     void encode_normal_segment(std::string_view text, std::vector<std::uint32_t>& output) const;
     void encode_piece(std::string_view piece, std::vector<std::uint32_t>& output) const;
-    [[nodiscard]] std::string normalize_nfc(std::string_view text) const;
 
     std::string model_name_;
     std::vector<std::string> tokens_;

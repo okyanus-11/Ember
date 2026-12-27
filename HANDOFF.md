@@ -6,7 +6,7 @@
 > **Owner:** `okyanus-11`  
 > **Default branch:** `main`  
 > **Project name:** Ember  
-> **Status at handoff update (2026-12-26):** Ember has a tested prefill-only and incremental Qwen2 forward path, a transactional per-layer KV cache, deterministic greedy sampling, token-ID generation, a Qwen2 tokenizer, GGUF v3 parsing and F32/F16/BF16/Q4_0 conversion, and a Qwen2 GGUF loader. Synthetic loader, cached-vs-prefill, and generation tests pass on GCC and Clang. No published real checkpoint has yet been validated. Model management, API, SDKs, GPU backends, and the optional browser UI remain future work.
+> **Status at handoff update (2026-12-27):** Ember 1.0 has a tested prefill and incremental Qwen2 forward path, a transactional per-layer KV cache, sampling, a Qwen2 tokenizer (byte-level BPE without Unicode normalization, matching reference tokenizers), GGUF v3 parsing with F32/F16/BF16/Q4_0/Q8_0 conversion to F32, model pull/list/rm, terminal chat, and a loopback HTTP server with web UI and OpenAI-style API. The published Qwen2.5-0.5B-Instruct Q4_0 checkpoint (SHA-256 `7671c0c3…af6ed`) has been validated: per-layer hidden states and logits match an independent float64 NumPy reference and a development llama.cpp oracle on F32 weights to float32 rounding (max logit difference ~8e-5); see `docs/REAL_MODEL_VALIDATION.md`. SDKs and GPU backends remain future work, as do other checkpoints/quantizations and native quantized compute.
 
 ---
 
@@ -44,7 +44,7 @@ C++20 is accepted for the inference core through ADR 0001. The remaining technic
 - **Build system:** CMake.
 - **Testing:** GoogleTest or Catch2 for C++ unit tests; Python pytest for Python-layer tests.
 - **Formatting/static checks:** clang-format, clang-tidy, and Ruff for Python.
-- **Initial numerical type:** F32 reference path. The current GGUF reader converts F16, BF16, and Q4_0 payloads into F32; native low-precision compute and additional quantization kernels remain future work.
+- **Initial numerical type:** F32 reference path. The current GGUF reader converts F16, BF16, Q4_0, and Q8_0 payloads into F32; native low-precision compute and additional quantization kernels remain future work.
 - **First platform:** Linux, with Arch Linux as the developer's first test environment.
 - **First model format:** GGUF, parsed by Ember's own code.
 - **First backend:** Ember CPU backend, initially scalar and portable; later SIMD-specialized kernels.
@@ -745,4 +745,4 @@ Read `HANDOFF.md` completely, inspect the current repository and Git state, and 
 
 Do not stop at planning. Select the next smallest meaningful task, implement it in the repository, add tests, run the tests, fix failures, and commit coherent working changes. Keep the project status and handoff current. If a task is too large, break it down and complete the first useful increment. Be honest about blockers and never claim untested work is complete.
 
-**Immediate next task:** validate a published, license-compatible Qwen2 GGUF checkpoint. The combined checkpoint API now parses GGUF once, maps the model weights, constructs the Qwen2 tokenizer, and checks tokenizer/embedding vocabulary agreement. Tokenizer-aware prompt encoding, incremental KV-cached generation, greedy sampling, EOS stopping, and decoded output are covered by synthetic GGUF tests and GCC/Clang CI. Choose a small real checkpoint, record its revision/checksum/license, load it through Ember, and compare logits against a trustworthy reference using identical token IDs and positions. Fix any metadata, tensor layout, RoPE, normalization, attention, or output-head mismatches. Do not claim real-model compatibility until that comparison passes. Then proceed to CLI/model management and the localhost HTTP API; keep CUDA and the optional browser UI behind the CPU correctness milestone.
+**Immediate next task:** reference-logit validation for Qwen2.5-0.5B-Instruct Q4_0 is complete (see `docs/REAL_MODEL_VALIDATION.md`); do not redo it, and do not generalize its evidence to other checkpoints. Next, in order: (1) decide Ember's own code license; (2) add native quantized compute (at least Q4_0 matmul without F32 expansion) behind the F32 reference path, checking against the validated logits; (3) validate further published checkpoints/quantizations with `tests/reference/compare_logits.py`, recording evidence per checkpoint in `docs/REAL_MODEL_VALIDATION.md`. The loader now honors explicit `qwen2.attention.head_dim` metadata, and the tokenizer encodes bytes without Unicode normalization (ICU is no longer a dependency). Keep CUDA behind CPU correctness.

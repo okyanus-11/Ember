@@ -16,6 +16,16 @@
 namespace ember::architectures::qwen2 {
 namespace {
 
+/// Effective per-head dimension: the configured value, or the derived
+/// hidden_size / attention_heads quotient when none is configured.
+/// Callers validate the configuration first, so this never divides by zero
+/// or returns a bogus value on the paths that use the result for shapes.
+[[nodiscard]] std::size_t effective_head_dimension(const DecoderLayerConfig& config) {
+    if (config.head_dimension != 0) return config.head_dimension;
+    if (config.attention_heads == 0) return 0;
+    return config.hidden_size / config.attention_heads;
+}
+
 void validate_projection(
     const ProjectionWeights& projection,
     const std::size_t input_features,
@@ -127,14 +137,17 @@ void validate_decoder_layer(
     const DecoderLayerConfig& config,
     const DecoderLayerWeights& weights) {
         if (config.attention_heads == 0 || config.key_value_heads == 0
-            || config.hidden_size % config.attention_heads != 0
             || config.attention_heads % config.key_value_heads != 0) {
             throw std::invalid_argument("Qwen2 decoder attention head counts are incompatible");
         }
-        const std::size_t head_dimension = config.hidden_size / config.attention_heads;
+        const std::size_t head_dimension = effective_head_dimension(config);
         if (head_dimension == 0 || head_dimension % 2 != 0) {
             throw std::invalid_argument("Qwen2 decoder head dimension must be nonzero and even");
         }
+        if (config.attention_heads > std::numeric_limits<std::size_t>::max() / head_dimension) {
+            throw std::invalid_argument("Qwen2 decoder query projection size overflows size_t");
+        }
+        const std::size_t query_features = config.attention_heads * head_dimension;
         if (!std::isfinite(config.rope_theta) || config.rope_theta <= 0.0
             || !std::isfinite(config.rms_norm_epsilon) || config.rms_norm_epsilon <= 0.0F) {
             throw std::invalid_argument("Qwen2 decoder RoPE theta and RMSNorm epsilon must be finite and positive");
@@ -143,10 +156,10 @@ void validate_decoder_layer(
         validate_norm_weight(weights.input_layer_norm_weight, config.hidden_size, "input");
         validate_norm_weight(weights.post_attention_layer_norm_weight, config.hidden_size, "post-attention");
         const std::size_t kv_features = config.key_value_heads * head_dimension;
-        validate_projection(weights.query_projection, config.hidden_size, config.hidden_size, "query");
+        validate_projection(weights.query_projection, config.hidden_size, query_features, "query");
         validate_projection(weights.key_projection, config.hidden_size, kv_features, "key");
         validate_projection(weights.value_projection, config.hidden_size, kv_features, "value");
-        validate_projection(weights.output_projection, config.hidden_size, config.hidden_size, "output");
+        validate_projection(weights.output_projection, query_features, config.hidden_size, "output");
         validate_mlp_weights(weights.mlp, config.hidden_size);
 }
 
@@ -161,7 +174,7 @@ Tensor decoder_layer(
         throw std::invalid_argument("Qwen2 decoder input hidden size does not match its configuration");
     }
     validate_decoder_layer(config, weights);
-    const std::size_t head_dimension = config.hidden_size / config.attention_heads;
+    const std::size_t head_dimension = effective_head_dimension(config);
 
     const Tensor normalized = ops::rms_norm_last_dim(
         hidden_states, weights.input_layer_norm_weight, config.rms_norm_epsilon);
@@ -201,7 +214,7 @@ std::pair<Tensor, LayerKvCache> decoder_layer_step(
         throw std::invalid_argument("Qwen2 KV cache must contain both keys and values");
     }
     validate_decoder_layer(config, weights);
-    const std::size_t head_dimension = config.hidden_size / config.attention_heads;
+    const std::size_t head_dimension = effective_head_dimension(config);
 
     const Tensor normalized = ops::rms_norm_last_dim(
         hidden_state, weights.input_layer_norm_weight, config.rms_norm_epsilon);

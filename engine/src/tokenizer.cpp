@@ -3,9 +3,6 @@
 
 #include "ember/tokenizer/qwen2_bpe.hpp"
 
-#include <unicode/unorm2.h>
-#include <unicode/ustring.h>
-
 #include <algorithm>
 #include <type_traits>
 #include <limits>
@@ -308,54 +305,6 @@ Qwen2BpeTokenizer Qwen2BpeTokenizer::from_gguf(const formats::GgufFile& file) {
     return tokenizer;
 }
 
-std::string Qwen2BpeTokenizer::normalize_nfc(const std::string_view text) const {
-    if (text.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) {
-        throw TokenizerError("input is too large for ICU normalization");
-    }
-    UErrorCode status = U_ZERO_ERROR;
-    const UNormalizer2* normalizer = unorm2_getNFCInstance(&status);
-    if (U_FAILURE(status) || normalizer == nullptr) throw TokenizerError("ICU NFC normalizer is unavailable");
-
-    const auto input_length = static_cast<std::int32_t>(text.size());
-    std::int32_t utf16_length = 0;
-    status = U_ZERO_ERROR;
-    u_strFromUTF8(nullptr, 0, &utf16_length, text.data(), input_length, &status);
-    if (status != U_BUFFER_OVERFLOW_ERROR && U_FAILURE(status)) {
-        throw TokenizerError("tokenizer input is not valid UTF-8");
-    }
-    status = U_ZERO_ERROR;
-    std::vector<UChar> utf16(static_cast<std::size_t>(utf16_length) + 1);
-    u_strFromUTF8(utf16.data(), static_cast<std::int32_t>(utf16.size()), &utf16_length,
-        text.data(), input_length, &status);
-    if (U_FAILURE(status)) throw TokenizerError("tokenizer input is not valid UTF-8");
-
-    status = U_ZERO_ERROR;
-    const std::int32_t normalized_length = unorm2_normalize(
-        normalizer, utf16.data(), utf16_length, nullptr, 0, &status);
-    if (status != U_BUFFER_OVERFLOW_ERROR && U_FAILURE(status)) {
-        throw TokenizerError("ICU NFC normalization failed");
-    }
-    status = U_ZERO_ERROR;
-    std::vector<UChar> normalized(static_cast<std::size_t>(normalized_length) + 1);
-    const std::int32_t actual_normalized_length = unorm2_normalize(
-        normalizer, utf16.data(), utf16_length, normalized.data(),
-        static_cast<std::int32_t>(normalized.size()), &status);
-    if (U_FAILURE(status)) throw TokenizerError("ICU NFC normalization failed");
-
-    status = U_ZERO_ERROR;
-    std::int32_t utf8_length = 0;
-    u_strToUTF8(nullptr, 0, &utf8_length, normalized.data(), actual_normalized_length, &status);
-    if (status != U_BUFFER_OVERFLOW_ERROR && U_FAILURE(status)) {
-        throw TokenizerError("ICU UTF-8 conversion failed");
-    }
-    status = U_ZERO_ERROR;
-    std::string result(static_cast<std::size_t>(utf8_length), '\0');
-    u_strToUTF8(result.data(), utf8_length, &utf8_length,
-        normalized.data(), actual_normalized_length, &status);
-    if (U_FAILURE(status)) throw TokenizerError("ICU UTF-8 conversion failed");
-    return result;
-}
-
 void Qwen2BpeTokenizer::encode_piece(
     const std::string_view piece, std::vector<std::uint32_t>& output) const {
     std::vector<BpeSymbol> symbols;
@@ -405,8 +354,11 @@ void Qwen2BpeTokenizer::encode_piece(
 void Qwen2BpeTokenizer::encode_normal_segment(
     const std::string_view text, std::vector<std::uint32_t>& output) const {
     if (text.empty()) return;
-    const std::string normalized = normalize_nfc(text);
-    if (normalized.empty()) return;
+    // Reference byte-level BPE encodes the bytes as given, with no Unicode
+    // normalization: composed and decomposed spellings tokenize differently,
+    // exactly as in the HF/llama.cpp tokenizers. Invalid UTF-8 is rejected
+    // by the UTF-mode PCRE2 match below.
+    const std::string_view normalized = text;
 
     auto* code = static_cast<pcre2_code*>(pretokenizer_regex_.get());
     using MatchData = std::unique_ptr<pcre2_match_data, decltype(&pcre2_match_data_free)>;
