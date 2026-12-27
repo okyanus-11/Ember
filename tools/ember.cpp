@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <ctime>
 #include <fstream>
+#include <filesystem>
 #include <iostream>
 #include <optional>
 #include <span>
@@ -46,7 +47,7 @@ struct Settings {
     std::optional<std::uint64_t> seed;
     std::string system = "You are a helpful assistant.";
     std::size_t context = 4096;
-    std::uint16_t port = 11435;
+    std::uint16_t port = 11434;
 };
 
 [[nodiscard]] Settings settings_for(const bool conversational, const std::span<char*> arguments) {
@@ -126,7 +127,7 @@ void usage() {
         "  ember pull qwen2.5-0.5b        download and verify a model\n"
         "  ember list | ember rm NAME     manage downloaded models\n"
         "  ember chat MODEL               chat in the terminal\n"
-        "  ember serve MODEL              web UI and OpenAI-compatible API\n"
+        "  ember serve MODEL              web UI, Ollama-style and OpenAI APIs (127.0.0.1:11434)\n"
         "  ember run MODEL \"PROMPT\"       raw completion\n"
         "  ember inspect MODEL            show model details\n\n"
         "MODEL is a name or a .gguf path.\n"
@@ -161,8 +162,12 @@ int main(const int argc, char** argv) {
             chat(argv[2], settings_for(true, arguments.subspan(3)));
         } else if (command == "serve" && argc >= 3) {
             const Settings settings = settings_for(true, arguments.subspan(3));
+            const auto model_path = ember::models::resolve(argv[2]);
             const auto checkpoint = load(argv[2]);
-            ember::server::serve(checkpoint, ember::models::resolve(argv[2]).stem().string(),
+            const std::filesystem::path requested(argv[2]);
+            const std::string model_name = requested.extension() == ".gguf"
+                ? requested.stem().string() : argv[2];
+            ember::server::serve(checkpoint, model_name, model_path,
                 settings.port, settings.context, settings.request);
         } else {
             usage();

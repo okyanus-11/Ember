@@ -13,6 +13,7 @@ namespace ember::runtime {
 struct Request final {
     std::size_t max_new_tokens{512};
     sampling::SamplingOptions sampling{};
+    std::vector<std::string> stop;  // stop strings are witheld across token boundaries
 };
 
 struct Reply final {

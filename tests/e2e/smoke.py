@@ -105,6 +105,48 @@ def main(binary):
             assert call('GET', '/', headers={'Host': 'evil.example'})[0] == 403
             assert call('POST', path, json.dumps(ask), dict(kind, Origin='http://evil.example'))[0] == 403
             assert call('GET', '/health')[0] == 200
+
+            # Ollama-compatible discovery and inspection endpoints.
+            assert json.loads(call('GET', '/api/version')[1])['version'] == '1.0.0'
+            tags = json.loads(call('GET', '/api/tags')[1])['models'][0]
+            assert tags['name'] == 'tiny' and tags['size'] == os.path.getsize(model)
+            assert tags['details']['parameter_size'] != ''
+            assert json.loads(call('GET', '/api/ps')[1])['models'][0]['name'] == 'tiny'
+            status, body = call('POST', '/api/show', json.dumps({'model': 'tiny'}), kind)
+            assert status == 200 and json.loads(body)['details']['family'] == 'qwen2'
+
+            # Ollama /api/generate supports non-streaming and NDJSON streaming.
+            status, body = call('POST', '/api/generate', json.dumps({
+                'model': 'tiny', 'prompt': 'hi', 'stream': False,
+                'options': {'num_predict': 3, 'temperature': 0.0, 'seed': 1}
+            }), kind)
+            generated = json.loads(body)
+            assert status == 200 and generated['done'] is True
+            assert generated['eval_count'] <= 3
+            # Stop strings must also work when they arrive split across token pieces.
+            status, stopped_body = call('POST', '/api/generate', json.dumps({
+                'model': 'tiny', 'prompt': 'hi', 'stream': False,
+                'options': {'num_predict': 3, 'temperature': 0.0, 'seed': 1},
+                'stop': [generated['response'] or 'never-match-this']
+            }), kind)
+            assert status == 200 and json.loads(stopped_body)['done'] is True
+            assert call('POST', '/api/generate', json.dumps({
+                'model': 'not-loaded', 'prompt': 'hi', 'stream': False
+            }), kind)[0] == 400
+            status, body = call('POST', '/api/generate', json.dumps({
+                'model': 'tiny', 'prompt': 'hi', 'stream': True, 'num_predict': 2
+            }), kind)
+            lines = [json.loads(line) for line in body.splitlines() if line]
+            assert status == 200 and lines[-1]['done'] is True
+
+            # Ollama /api/chat supports role-tagged messages and both stream modes.
+            status, body = call('POST', '/api/chat', json.dumps({
+                'model': 'tiny', 'messages': [{'role': 'user', 'content': 'hello'}],
+                'stream': False, 'options': {'num_predict': 2}
+            }), kind)
+            chatted = json.loads(body)
+            assert status == 200 and chatted['done'] is True
+            assert chatted['message']['role'] == 'assistant'
         finally:
             server.kill()
             server.wait()

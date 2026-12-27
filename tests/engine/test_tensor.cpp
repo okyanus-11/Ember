@@ -692,7 +692,7 @@ ember::architectures::qwen2::DecoderLayerWeights make_identity_qwen2_decoder_wei
         projection,
         projection,
         norm,
-        ember::architectures::qwen2::MlpWeights{identity, identity, identity}
+        ember::architectures::qwen2::MlpWeights{identity, identity, identity, std::nullopt, std::nullopt, std::nullopt}
     };
 }
 
@@ -865,7 +865,7 @@ void qwen2_mlp_composes_gate_up_swiglu_and_down_projections() {
     const ember::Tensor input(ember::Shape{1, 2}, std::vector<float>{1.0F, 2.0F});
     const ember::Tensor identity(ember::Shape{2, 2},
         std::vector<float>{1.0F, 0.0F, 0.0F, 1.0F});
-    const ember::architectures::qwen2::MlpWeights weights{identity, identity, identity};
+    const ember::architectures::qwen2::MlpWeights weights{identity, identity, identity, std::nullopt, std::nullopt, std::nullopt};
     const ember::Tensor output = ember::architectures::qwen2::mlp(input, weights);
     CHECK(output.shape() == input.shape());
     check_near(output.at(0), static_cast<float>(1.0 / (1.0 + std::exp(-1.0))));
@@ -891,7 +891,7 @@ void qwen2_mlp_supports_empty_sequence_batches() {
     const ember::Tensor gate(ember::Shape{3, 2});
     const ember::Tensor up(ember::Shape{3, 2});
     const ember::Tensor down(ember::Shape{2, 3});
-    const ember::architectures::qwen2::MlpWeights weights{gate, up, down};
+    const ember::architectures::qwen2::MlpWeights weights{gate, up, down, std::nullopt, std::nullopt, std::nullopt};
     const ember::Tensor output = ember::architectures::qwen2::mlp(input, weights);
     CHECK(output.shape() == input.shape());
     CHECK(output.empty());
@@ -908,20 +908,20 @@ void qwen2_mlp_rejects_incompatible_weights_and_biases() {
     const ember::Tensor bad_bias(ember::Shape{1, 3});
     const ember::Tensor rank_one_input(ember::Shape{2}, std::vector<float>{1.0F, 2.0F});
     expect_throws<std::invalid_argument>([&] {
-        const ember::architectures::qwen2::MlpWeights weights{gate, up_wrong, down};
+        const ember::architectures::qwen2::MlpWeights weights{gate, up_wrong, down, std::nullopt, std::nullopt, std::nullopt};
         (void)ember::architectures::qwen2::mlp(input, weights);
     });
     expect_throws<std::invalid_argument>([&] {
-        const ember::architectures::qwen2::MlpWeights weights{identity_gate, identity_up, down_wrong};
+        const ember::architectures::qwen2::MlpWeights weights{identity_gate, identity_up, down_wrong, std::nullopt, std::nullopt, std::nullopt};
         (void)ember::architectures::qwen2::mlp(input, weights);
     });
     expect_throws<std::invalid_argument>([&] {
         const ember::architectures::qwen2::MlpWeights weights{
-            identity_gate, identity_up, down, bad_bias};
+            identity_gate, identity_up, down, bad_bias, std::nullopt, std::nullopt};
         (void)ember::architectures::qwen2::mlp(input, weights);
     });
     expect_throws<std::invalid_argument>([&] {
-        const ember::architectures::qwen2::MlpWeights weights{gate, gate, down};
+        const ember::architectures::qwen2::MlpWeights weights{gate, gate, down, std::nullopt, std::nullopt, std::nullopt};
         (void)ember::architectures::qwen2::mlp(rank_one_input, weights);
     });
 }
@@ -1445,16 +1445,18 @@ void gguf_parser_checks_tensor_offsets_and_payload_bounds() {
     });
 }
 
-void gguf_parser_distinguishes_unsupported_quantized_descriptors() {
+void gguf_parser_recognizes_q4_k_layout_and_payload_bounds() {
     GgufFixtureOptions quantized;
-    quantized.tensor_type = 12; // Q4_K remains unsupported in this increment.
+    quantized.tensor_type = 12;
+    quantized.dimension_count = 1;
+    quantized.dimensions = ember::Shape{256};
+    quantized.use_raw_tensor_payload = true;
+    quantized.raw_tensor_payload = std::vector<std::uint8_t>(144, 0);
     const auto bytes = make_gguf_fixture(quantized);
     const auto file = ember::formats::GgufParser::parse(bytes);
     CHECK(file.tensor("weight").type == 12);
-    CHECK(!file.tensor("weight").byte_size.has_value());
-    expect_throws<ember::formats::GgufError>([&] {
-        (void)file.tensor_data(bytes, "weight");
-    });
+    CHECK(file.tensor("weight").byte_size == 144U);
+    CHECK(file.tensor_data(bytes, "weight").size() == 144U);
 }
 
 void gguf_parser_decodes_f16_to_f32_with_subnormals_and_special_values() {
@@ -1620,14 +1622,172 @@ void gguf_parser_decodes_q4_0_multiple_blocks_signed_and_zero_scales() {
     }
 }
 
-void gguf_parser_keeps_q4_k_tensor_decoding_unsupported() {
+void gguf_parser_decodes_q4_q5_q8_and_k_quant_blocks() {
+    const auto decode = [](std::uint32_t type, std::size_t elements,
+                           std::vector<std::uint8_t> payload) {
+        GgufFixtureOptions options;
+        options.tensor_type = type;
+        options.dimension_count = 1;
+        options.dimensions = ember::Shape{elements};
+        options.use_raw_tensor_payload = true;
+        options.raw_tensor_payload = std::move(payload);
+        const auto bytes = make_gguf_fixture(options);
+        const auto file = ember::formats::GgufParser::parse(bytes);
+        const auto decoded = file.load_f32_tensor(bytes, "weight");
+        CHECK(decoded.shape() == ember::Shape({elements}));
+        return decoded;
+    };
+
+    // Q4_1: d=0.5, m=1, packed nibbles 1 and 2.
+    std::vector<std::uint8_t> q4_1{0x00, 0x38, 0x00, 0x3c};
+    q4_1.insert(q4_1.end(), 16, 0x21);
+    const auto q4 = decode(3, 32, std::move(q4_1));
+    CHECK(q4.at(0) == 1.5F && q4.at(16) == 2.0F);
+
+    // Q5_0: d=0.5 and signed 5-bit values -8 / -7.
+    std::vector<std::uint8_t> q5_0{0x00, 0x38, 0, 0, 0, 0};
+    q5_0.insert(q5_0.end(), 16, 0x98);
+    const auto q5s = decode(6, 32, std::move(q5_0));
+    CHECK(q5s.at(0) == -4.0F && q5s.at(16) == -3.5F);
+
+    // Q5_1: affine 5-bit values, with zero high bits.
+    std::vector<std::uint8_t> q5_1{0x00, 0x38, 0x00, 0x3c, 0, 0, 0, 0};
+    q5_1.insert(q5_1.end(), 16, 0x21);
+    const auto q5a = decode(7, 32, std::move(q5_1));
+    CHECK(q5a.at(0) == 1.5F && q5a.at(16) == 2.0F);
+
+    // Q8_1 stores d and an auxiliary sum; only d participates in decoding.
+    std::vector<std::uint8_t> q8_1{0x00, 0x38, 0, 0};
+    q8_1.push_back(1);
+    q8_1.insert(q8_1.end(), 31, 0xff);
+    const auto q8 = decode(9, 32, std::move(q8_1));
+    CHECK(q8.at(0) == 0.5F && q8.at(1) == -0.5F);
+
+    // IQ4_NL non-linear lookup table (scale 0.5, indices 0 and 8).
+    std::vector<std::uint8_t> iq4{0x00, 0x38};
+    iq4.insert(iq4.end(), 16, 0x80);
+    const auto iq = decode(20, 32, std::move(iq4));
+    CHECK(iq.at(0) == -63.5F && iq.at(16) == 0.5F);
+
+    // Q1_0 and Q2_0 use their own smaller block sizes.
+    std::vector<std::uint8_t> q1{0x00, 0x38};
+    q1.insert(q1.end(), 8, 0xff);
+    q1.insert(q1.end(), 8, 0x00);
+    const auto q1_tensor = decode(41, 128, std::move(q1));
+    CHECK(q1_tensor.at(0) == 0.5F && q1_tensor.at(127) == -0.5F);
+    std::vector<std::uint8_t> q2{0x00, 0x38};
+    q2.insert(q2.end(), 16, 0xe4);
+    const auto q2_tensor = decode(42, 64, std::move(q2));
+    CHECK(q2_tensor.at(0) == -0.5F && q2_tensor.at(1) == 0.0F
+        && q2_tensor.at(2) == 0.5F && q2_tensor.at(3) == 1.0F);
+
+    // IQ4_XS stores a signed 6-bit scale per 32-value subgroup.
+    std::vector<std::uint8_t> iq4_xs(136, 0);
+    iq4_xs[0] = 0x00; iq4_xs[1] = 0x38; // d=0.5
+    iq4_xs[2] = 0x01; // high two scale bits make the first scale -16
+    iq4_xs[8] = 0x80; // lookup values -127 and +1
+    const auto iq4xs = decode(23, 256, std::move(iq4_xs));
+    CHECK(iq4xs.at(0) == 1016.0F && iq4xs.at(16) == -8.0F);
+
+    // Ternary formats use base-3 packed values; all-zero payloads decode to -scale.
+    std::vector<std::uint8_t> tq1(54, 0);
+    tq1[52] = 0x00; tq1[53] = 0x3c;
+    const auto tq1_tensor = decode(34, 256, std::move(tq1));
+    CHECK(tq1_tensor.at(0) == -1.0F && tq1_tensor.at(255) == -1.0F);
+    std::vector<std::uint8_t> tq2(66, 0);
+    tq2[64] = 0x00; tq2[65] = 0x3c;
+    const auto tq2_tensor = decode(35, 256, std::move(tq2));
+    CHECK(tq2_tensor.at(0) == -1.0F && tq2_tensor.at(255) == -1.0F);
+    std::vector<std::uint8_t> ptq1(28, 0);
+    ptq1[26] = 0x00; ptq1[27] = 0x3c;
+    const auto ptq1_tensor = decode(143, 128, std::move(ptq1));
+    CHECK(ptq1_tensor.at(0) == -1.0F && ptq1_tensor.at(127) == -1.0F);
+
+    // MXFP4 uses E8M0 scaling; NVFP4 uses four UE4M3 group scales.
+    std::vector<std::uint8_t> mxfp4(17, 0);
+    mxfp4[0] = 127; mxfp4[1] = 0x21;
+    const auto mxfp4_tensor = decode(39, 32, std::move(mxfp4));
+    CHECK(mxfp4_tensor.at(0) == 0.25F && mxfp4_tensor.at(16) == 0.5F);
+    std::vector<std::uint8_t> nvfp4(36, 0);
+    nvfp4[0] = 0x38; nvfp4[1] = 0x38; nvfp4[2] = 0x38; nvfp4[3] = 0x38;
+    nvfp4[4] = 0x21;
+    const auto nvfp4_tensor = decode(40, 64, std::move(nvfp4));
+    CHECK(nvfp4_tensor.at(0) == 0.5F && nvfp4_tensor.at(8) == 1.0F);
+
+    // FP8 E4M3 normal, negative and subnormal values.
+    const auto fp8 = decode(43, 4, {0x38, 0xb8, 0x01, 0x7f});
+    CHECK(fp8.at(0) == 1.0F && fp8.at(1) == -1.0F
+        && fp8.at(2) == (1.0F / 512.0F) && std::isnan(fp8.at(3)));
+    const auto i8 = decode(24, 2, {0xfe, 0x02});
+    CHECK(i8.at(0) == -2.0F && i8.at(1) == 2.0F);
+
+    // Zero-filled superblocks exercise all K-family layouts and the Q8_K size.
+    const std::array<std::pair<std::uint32_t, std::size_t>, 6> k_types{{
+        {10, 84}, {11, 110}, {12, 144}, {13, 176}, {14, 210}, {15, 292}}};
+    for (const auto& [type, byte_count] : k_types) {
+        const auto decoded = decode(type, 256, std::vector<std::uint8_t>(byte_count, 0));
+        for (const float value : decoded.values()) CHECK(value == 0.0F);
+    }
+
+    // Verify scale placement and signed/affine decoding with non-zero K blocks.
+    std::vector<std::uint8_t> q2k(84, 0);
+    for (std::size_t i = 0; i < 8; ++i) q2k[i] = 0x21;
+    q2k[16] = 0xe4;
+    q2k[80] = 0x00; q2k[81] = 0x3c;
+    q2k[82] = 0x00; q2k[83] = 0x3c;
+    const auto q2k_tensor = decode(10, 256, std::move(q2k));
+    CHECK(q2k_tensor.at(0) == -2.0F && q2k_tensor.at(32) == -1.0F
+        && q2k_tensor.at(64) == 0.0F && q2k_tensor.at(96) == 1.0F);
+
+    std::vector<std::uint8_t> q4k(144, 0);
+    q4k[0] = 0x00; q4k[1] = 0x3c;
+    q4k[2] = 0x00; q4k[3] = 0x3c;
+    q4k[4] = 1; q4k[8] = 2;
+    q4k[16] = 0x21;
+    const auto q4k_tensor = decode(12, 256, std::move(q4k));
+    CHECK(q4k_tensor.at(0) == -1.0F && q4k_tensor.at(1) == -2.0F
+        && q4k_tensor.at(32) == 0.0F);
+
+    std::vector<std::uint8_t> q3k(110, 0);
+    q3k[32] = 0xe4;
+    q3k[108] = 0x00; q3k[109] = 0x3c; // d=1
+    const auto q3k_tensor = decode(11, 256, std::move(q3k));
+    CHECK(q3k_tensor.at(0) == 128.0F);
+
+    std::vector<std::uint8_t> q5k(176, 0);
+    q5k[0] = 0x00; q5k[1] = 0x3c;
+    q5k[2] = 0x00; q5k[3] = 0x3c;
+    q5k[4] = 1; q5k[8] = 2;
+    q5k[48] = 0x21;
+    const auto q5k_tensor = decode(13, 256, std::move(q5k));
+    CHECK(q5k_tensor.at(0) == -1.0F && q5k_tensor.at(32) == 0.0F);
+
+    std::vector<std::uint8_t> q6k(210, 0);
+    q6k[192] = 1;
+    q6k[208] = 0x00; q6k[209] = 0x3c;
+    const auto q6k_tensor = decode(14, 256, std::move(q6k));
+    CHECK(q6k_tensor.at(0) == -32.0F);
+
+    std::vector<std::uint8_t> q8k(292, 0);
+    q8k[2] = 0x00; q8k[3] = 0x3f; // F32 d=0.5
+    q8k[4] = 2;
+    const auto q8k_tensor = decode(15, 256, std::move(q8k));
+    CHECK(q8k_tensor.at(0) == 1.0F);
+
+}
+
+void gguf_parser_decodes_q4_k_and_rejects_invalid_scale() {
     GgufFixtureOptions options;
     options.tensor_type = 12;
+    options.dimension_count = 1;
+    options.dimensions = ember::Shape{256};
+    options.use_raw_tensor_payload = true;
+    options.raw_tensor_payload = std::vector<std::uint8_t>(144, 0);
     const auto bytes = make_gguf_fixture(options);
     const auto file = ember::formats::GgufParser::parse(bytes);
-    expect_throws<ember::formats::GgufError>([&] {
-        (void)file.load_f32_tensor(bytes, "weight");
-    });
+    const auto decoded = file.load_f32_tensor(bytes, "weight");
+    CHECK(decoded.shape() == ember::Shape({256}));
+    for (const float value : decoded.values()) CHECK(value == 0.0F);
 
     GgufFixtureOptions invalid_scale;
     invalid_scale.tensor_type = 2;
@@ -1656,7 +1816,7 @@ void gguf_parser_accepts_metadata_only_files_without_tensor_blob() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 87> tests{{
+    const std::array<TestCase, 88> tests{{
         {"constructs zero-initialized tensor", constructs_zero_initialized_tensor},
         {"constructs scalar and empty tensors", constructs_scalar_and_empty_tensors},
         {"rejects incorrect data size", rejects_data_with_incorrect_element_count},
@@ -1741,13 +1901,14 @@ int main() {
         {"GGUF parser rejects invalid alignment and duplicates", gguf_parser_rejects_invalid_alignment_and_duplicate_metadata},
         {"GGUF parser rejects malformed descriptors", gguf_parser_rejects_bad_dimensions_names_and_array_types},
         {"GGUF parser validates tensor bounds", gguf_parser_checks_tensor_offsets_and_payload_bounds},
-        {"GGUF parser distinguishes unsupported quantized descriptors", gguf_parser_distinguishes_unsupported_quantized_descriptors},
+        {"GGUF parser recognizes Q4_K layout and payload bounds", gguf_parser_recognizes_q4_k_layout_and_payload_bounds},
         {"GGUF parser accepts metadata-only files", gguf_parser_accepts_metadata_only_files_without_tensor_blob},
         {"GGUF parser decodes F16 subnormals and special values", gguf_parser_decodes_f16_to_f32_with_subnormals_and_special_values},
         {"GGUF parser decodes BF16 subnormals and special values", gguf_parser_decodes_bf16_to_f32_with_subnormals_and_special_values},
         {"GGUF parser decodes Q4_0 packed nibbles", gguf_parser_decodes_q4_0_packed_nibbles},
         {"GGUF parser decodes Q4_0 multiple blocks signed and zero scales", gguf_parser_decodes_q4_0_multiple_blocks_signed_and_zero_scales},
-        {"GGUF parser keeps Q4_K decoding unsupported", gguf_parser_keeps_q4_k_tensor_decoding_unsupported},
+        {"GGUF parser decodes Q4_K and rejects invalid scales", gguf_parser_decodes_q4_k_and_rejects_invalid_scale},
+        {"GGUF parser decodes Q4, Q5, Q8 and K quant blocks", gguf_parser_decodes_q4_q5_q8_and_k_quant_blocks},
     }};
 
     std::size_t failures = 0;

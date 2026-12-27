@@ -1,9 +1,19 @@
 # Ember — Project Status
 
+## Latest session: GGUF quantization and Ollama API compatibility subset (2026-12-27)
+
+- Added GGUF block layout sizing and F32 decoding for Q4_1, Q5_0, Q5_1, Q8_1, Q2_K-Q8_K, IQ4_NL/IQ4_XS, TQ1_0/TQ2_0/PTQ1_0, MXFP4/NVFP4, Q1_0/Q2_0, integer I8/I16/I32/I64 and FP8 E4M3, alongside F32/F16/BF16/Q4_0/Q8_0.
+- Extended Qwen2 GGUF tensor loading to accept the newly decoded encodings. All quantized row dimensions are checked against their per-format block sizes; payload sizes and non-finite decoded values are rejected.
+- Added regression coverage for serialized block sizes, Q4/Q5/Q8 decoding, IQ4_NL/IQ4_XS lookup, K-family decoding including non-zero scales, ternary formats, MXFP4/NVFP4 and FP8.
+- Added an Ollama-style local API subset: `/api/version`, `/api/tags`, `/api/ps`, `/api/show`, `/api/generate`, `/api/chat`; generation/chat support streamed NDJSON, non-streaming responses, model validation, sampling settings (including repetition penalty), and stop strings accepted at top level or in `options`.
+- Changed the default local server port to Ollama's `11434`; the OpenAI-style chat API and browser UI remain available.
+- Local Release build and all 7 CTest targets pass; the optional reference-checkpoint test reports skipped when no checkpoint is configured.
+- Important limits remain: Qwen2 is the only model architecture, one real checkpoint has end-to-end validation, all weights still expand to F32, no native low-bit matmul/GPU, no SafeTensors, no sharded GGUF, no full Ollama model registry/pull/create/copy/embedding/tool APIs, and no arbitrary chat templates. The new HTTP surface is a compatibility subset, not a claim of full Ollama parity.
+
 **Last updated:** 2026-12-27  
 **Repository:** https://github.com/okyanus-11/Ember  
 **Primary branch:** **main**  
-**Current state:** Ember 1.0 is a complete local Qwen2 runtime: own C++20 CPU engine (tensors, GGUF parsing/dequantization, tokenizer, KV-cached generation, sampling), model pull/list/rm, terminal chat, and a loopback HTTP server with web UI and OpenAI-style API. The published Qwen2.5-0.5B-Instruct Q4_0 checkpoint has been validated logit-by-logit against an independent float64 reference and a development llama.cpp oracle on F32 weights (see [REAL_MODEL_VALIDATION.md](REAL_MODEL_VALIDATION.md)); other checkpoints/quantizations, SDKs, and GPU backends remain unimplemented.
+**Current state:** Ember is a Qwen2-focused local inference runtime: own C++20 CPU engine (tensors, GGUF parsing/dequantization, tokenizer, KV-cached generation, sampling), model pull/list/rm, terminal chat, and a loopback HTTP server with web UI and OpenAI-style API. The published Qwen2.5-0.5B-Instruct Q4_0 checkpoint has been validated logit-by-logit against an independent float64 reference and a development llama.cpp oracle on F32 weights (see [REAL_MODEL_VALIDATION.md](REAL_MODEL_VALIDATION.md)); broader architecture coverage, full Ollama management parity, native low-bit compute, SDKs, and GPU backends remain unimplemented.
 
 ## Latest session: reference-logit validation (2026-12-27)
 
@@ -11,7 +21,7 @@ This section supersedes the older notes below.
 
 - Validated the published Qwen2.5-0.5B-Instruct Q4_0 checkpoint (SHA-256 `7671c0c3…af6ed`, see [REAL_MODEL_VALIDATION.md](REAL_MODEL_VALIDATION.md)): per-layer hidden states and logits match the committed independent float64 NumPy reference (`tests/reference/`, opt-in CTest `ember_reference_validation`) with max logit difference 8.1e-5 over 8 tokens and 5.8e-5 over 64 tokens, argmax agreement everywhere; prefill and incremental logits were bit-identical. A development-only llama.cpp oracle on F32-dequantized weights agrees to 7.0e-5, and a 40-token greedy rollout from fixed prompt ids produced identical token ids in both engines. The larger gap against llama.cpp on the Q4_0 file is its Q8_0 activation quantization and F16 KV cache, not an Ember error.
 - Fixed during validation: tokenizer no longer NFC-normalizes input (matches reference byte-level BPE on all 12 probe strings; ICU dependency dropped); loader/decoder now honor explicit `qwen2.attention.head_dim` metadata.
-- Tests: 7 CTest targets (engine 87 cases incl. a non-identity golden decoder-layer test, tokenizer 14, loader 3 incl. wide-head fixture, generation, runtime, e2e, opt-in reference validation). Full suite passes locally and under ASan/UBSan.
+- Tests: 7 CTest targets (engine 88 cases incl. a non-identity golden decoder-layer test, tokenizer 14, loader 3 incl. wide-head fixture, generation, runtime, e2e, opt-in reference validation). Full suite passes locally and under ASan/UBSan.
 - Open: Ember license choice, lower-memory native quantized compute (weights currently expand to F32), validation of further checkpoints/quantizations.
 
 ## Latest session: 1.0.0 (2026-12-27)
@@ -45,8 +55,8 @@ Superseded by the reference-logit validation section above.
 - [x] GGUF v3 little-endian header and metadata parser
 - [x] GGUF metadata arrays and tensor descriptors
 - [x] Tensor descriptor alignment, dimension, and payload-bound validation
-- [x] F32, F16, BF16, and Q4_0 GGUF payload conversion into Ember-owned F32 Tensor storage
-- [x] Qwen2 byte-level BPE tokenizer builds and all 13 tokenizer tests pass
+- [x] F32, F16, BF16, Q4/Q5/Q8, K-quants, IQ4_NL, MXFP4, Q1_0 and Q2_0 payload conversion into Ember-owned F32 storage
+- [x] Qwen2 byte-level BPE tokenizer builds and all 14 tokenizer tests pass
 - [x] Causal grouped-query attention (GQA), including head mapping and incremental position offsets
 - [x] Generic rank-2 linear projection with optional bias
 - [x] Shape-checked SwiGLU activation (SiLU(gate) multiplied by up)
@@ -63,10 +73,11 @@ Superseded by the reference-logit validation section above.
 - [x] End-to-end CPU text generation from a real published GGUF model (Qwen2.5-0.5B-Instruct Q4_0; logits validated, see REAL_MODEL_VALIDATION.md)
 - [x] Q4_0 block size calculation, per-row alignment validation, and F32 dequantization
 - [x] Qwen2 GGUF metadata and tensor-name mapping for F32/F16/BF16/Q4_0 tensors
-- [ ] Additional quantized formats beyond Q4_0/Q8_0 (K-quants not implemented)
+- [x] Common Q4/Q5/Q8 formats and Q2_K-Q8_K decoding into F32 tensors
+- [ ] Remaining IQ1/IQ2/IQ3 and other experimental GGUF tensor encodings without Ember F32 decoders
 - [x] Minimal native CLI for Qwen2 GGUF inspection and raw-prompt greedy completion
 - [x] Model registry/downloader (`ember pull/list/rm` for the verified checkpoint) and native CLI
-- [x] Local OpenAI-style HTTP API (`ember serve`); SDKs not implemented
+- [x] Local OpenAI-style and partial Ollama-style HTTP API (`ember serve`); SDKs not implemented
 - [x] Optional browser-based Web UI served by `ember serve`
 - [ ] GPU backend
 - [ ] MVP acceptance criteria satisfied
@@ -135,10 +146,10 @@ Superseded by the reference-logit validation section above.
 - Checks malformed/truncated metadata, invalid dimensions, duplicate names/keys, misaligned offsets, and fixed-width payload bounds.
 - Recognizes fixed-width types whose payload size is currently encoded in the parser; other type IDs are retained as descriptors without guessing their byte size.
 - `GgufFile::tensor_data` exposes a raw view when byte size is known.
-- `GgufFile::load_f32_tensor` converts GGUF F32, IEEE F16, BF16, and Q4_0 payloads into Ember-owned F32 `Tensor` storage. F16 conversion handles normal and subnormal values; BF16 is expanded from its high 16 bits. Both preserve signed zero, infinities, and NaNs.
-- Q4_0 uses 32-value blocks, an F16 scale, and 16 bytes of packed low/high signed nibbles per block. The parser validates the fastest dimension per row, total block byte size, and payload bounds; the decoder rejects non-finite block scales and preserves signed scales.
+- `GgufFile::load_f32_tensor` converts F32, IEEE F16, BF16, I8/I16/I32/I64, FP8 E4M3, Q4_0/Q4_1, Q5_0/Q5_1, Q8_0/Q8_1, Q1_0/Q2_0, Q2_K-Q8_K, IQ4_NL/IQ4_XS, TQ1_0/TQ2_0/PTQ1_0 and MXFP4/NVFP4 payloads into Ember-owned F32 `Tensor` storage. Other recognized layouts retain byte-size knowledge but fail explicitly if no decoder exists.
+- Quantized descriptors validate the fastest tensor dimension against the format-specific block element count, compute serialized payload sizes from the correct block layouts, and check payload bounds before decode. Quantized decoded values must be finite.
 - `qwen2::load_gguf_model` validates `general.architecture=qwen2`, required architecture metadata, tensor names, ranks, GGUF fastest-first dimensions, supported tensor types, and optional projection biases. It preflights the complete tensor descriptor set before decoding any model weights, then converts supported payloads to Ember-owned F32 matrices/vectors. Missing tensors, wrong dimensions, unsupported dtypes, and invalid metadata fail explicitly. Tied embeddings are used when `output.weight` is absent; an untied output matrix is loaded when present.
-- The loader is covered by synthetic fixtures and by the validated published checkpoint (see REAL_MODEL_VALIDATION.md). Other quantized block formats and sharded GGUF files remain unsupported.
+- The Qwen2 loader accepts the formats above and is covered by synthetic fixtures; only Qwen2.5-0.5B-Instruct Q4_0 has real-checkpoint end-to-end validation (see REAL_MODEL_VALIDATION.md). Unimplemented IQ block formats, other architectures, and sharded GGUF files remain unsupported.
 
 ## Engineering decisions and constraints
 
@@ -154,11 +165,12 @@ Superseded by the reference-logit validation section above.
 
 ## Validation
 
-**Current local verification (2026-12-27):** `ctest` passes all 7 targets
-(engine, tokenizer, Qwen2 loader, generation, runtime, end-to-end, and the
-opt-in reference validation when `EMBER_REFERENCE_MODEL` is set; it skips
-cleanly without a model). The same suite passes under ASan/UBSan. Test
-executables: engine 87 cases, tokenizer 14, Qwen2 loader 3, generation 5,
+**Current local verification (2026-12-27):** GCC and Clang Release builds both
+succeed. `ctest` reports all 7 targets successful (engine, tokenizer, Qwen2
+loader, generation, runtime, end-to-end, and the opt-in reference validation;
+the latter skips cleanly when `EMBER_REFERENCE_MODEL` is not set). The Python
+server/API smoke test also passes under both compilers. Test
+executables: engine 88 cases, tokenizer 14, Qwen2 loader 3, generation 5,
 runtime 3, plus the Python end-to-end smoke test and the reference
 comparison. Earlier GCC/Clang GitHub Actions results (85 engine + 13
 tokenizer cases at that time) are superseded by the counts above; see git
@@ -167,12 +179,12 @@ versions, token sequences) is recorded in REAL_MODEL_VALIDATION.md.
 
 ## Known limitations
 
-- Only one published checkpoint (Qwen2.5-0.5B-Instruct Q4_0) has been validated end to end; see REAL_MODEL_VALIDATION.md for its evidence and scope. Other checkpoints, sizes, and quantizations (including K-quants) are unvalidated or unsupported.
-- GGUF support includes v3 little-endian metadata/descriptors and F32/F16/BF16/Q4_0/Q8_0 conversion into F32 tensors. F16/BF16 payloads are covered by synthetic unit tests only (no real F16/BF16 file has been run). Sharded GGUF files are not decoded.
+- Only one published checkpoint (Qwen2.5-0.5B-Instruct Q4_0) has been validated end to end; see REAL_MODEL_VALIDATION.md for its evidence and scope. Other checkpoints, sizes, and quantizations are not yet end-to-end validated.
+- GGUF v3 F32 decoding includes F32/F16/BF16, integer I8/I16/I32/I64, FP8 E4M3, Q1_0/Q2_0, Q4_0/Q4_1, Q5_0/Q5_1, Q8_0/Q8_1, Q2_K-Q8_K, IQ4_NL/IQ4_XS, TQ1_0/TQ2_0/PTQ1_0, MXFP4 and NVFP4. GGUF type IDs for several other IQ formats have known payload sizes but no F32 decoder and fail explicitly. Sharded GGUF files are not decoded.
 - Weights are expanded to F32 in memory (RAM use is several times the file size); there are no native quantized kernels yet.
 - The tokenizer is limited to the GPT-2 byte-level BPE plus Qwen2 pre-tokenizer contract, without Unicode normalization (matching reference tokenizers). SentencePiece/Unigram, Llama-specific, WordPiece, and other tokenizer families are not supported.
 - Graph execution is eager and stores intermediate tensors; no memory planner, graph optimizer, operator fusion, or batching exists.
-- CPU only: no GPU backend, no SDKs. Chat uses Ember's built-in ChatML layout, not arbitrary GGUF chat templates (tool calls unsupported). The HTTP API is loopback-only with no authentication.
+- CPU only: no GPU backend, no SDKs. Chat uses Ember's built-in Qwen2 ChatML layout, not arbitrary GGUF chat templates (tool calls unsupported). The HTTP API is loopback-only with no authentication. Ollama-style compatibility currently covers version/tags/ps/show/generate/chat only; model create/pull/copy/delete, embeddings, blob APIs and full registry semantics are not implemented.
 - MVP acceptance criteria are not all met: among other things the Ember license is still undecided and only one real checkpoint is validated.
 
 ## Next task
