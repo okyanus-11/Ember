@@ -216,7 +216,7 @@ void rejects_unsupported_or_malformed_tokenizer_metadata() {
 }  // namespace
 
 int main() {
-    const std::array<TestCase, 13> tests{{
+    const std::array<TestCase, 14> tests{{
         {"loads supported tokenizer metadata", loads_supported_tokenizer_metadata},
         {"encodes ranked BPE merges", encodes_ranked_bpe_merges},
         {"pre-tokenizes and preserves whitespace", pretokenizes_and_preserves_whitespace},
